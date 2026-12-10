@@ -12,6 +12,8 @@
 >
 > Webカメラによる手印認識は HTTPS（または `localhost`）環境で動作します（カメラなしでもキーボード `1`〜`9`・クリックで全機能をプレイ可能）。
 
+![影守 SHADOW WATCH QRコード](./assets/qr-codes.png)
+
 ---
 
 ## ✨ 主な特徴
