@@ -1,0 +1,639 @@
+// src/main.js
+import * as THREE from 'three';
+import { SHIKIGAMI_LIST, ENEMY_LIST } from './config.js';
+import { CinderwatchRenderer, RENDER_LAYERS } from './renderer.js';
+import { ShadowWatchGame } from './game.js';
+import { SoundFX } from './sound.js';
+import { HandSignTracker, TEN_SHADOWS_GUIDE } from './hands.js';
+
+const canvas = document.getElementById('gameCanvas');
+const cw = new CinderwatchRenderer(canvas, window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color().setRGB(0.0035, 0.008, 0.0068);
+
+// 神谷関所 46x46 正方形断面ジオラマを45°アイソメトリック菱形構図で一望（画面右上:大篝火ビーコン塔＆本殿 / 左:二段滝＆洞窟 / 右:封印参道 / 下:赤橋＆地層断面）
+const BASE_FRUSTUM_H = 44.5;
+const DEFAULT_TARGET = new THREE.Vector3(0.0, 0.2, 0.0);
+const camTarget = DEFAULT_TARGET.clone();
+const camOffset = new THREE.Vector3(-36.0, 34.0, 36.0);
+let camZoom = 1.0;
+
+function makeOrthoBounds(w, h) {
+  const aspect = Math.max(0.5, w / Math.max(1, h));
+  const halfH = BASE_FRUSTUM_H * 0.5;
+  const halfW = halfH * aspect;
+  return { left: -halfW, right: halfW, top: halfH, bottom: -halfH };
+}
+
+const initB = makeOrthoBounds(window.innerWidth, window.innerHeight);
+const camera = new THREE.OrthographicCamera(initB.left, initB.right, initB.top, initB.bottom, 0.5, 220);
+camera.position.copy(camTarget).add(camOffset);
+camera.lookAt(camTarget);
+camera.zoom = camZoom;
+camera.updateProjectionMatrix();
+
+// 本家 Cinderwatch (29-biome.js Mirefen + 40-fx.js) と同じ3灯＋巨大ビーコン点光源構成
+// 暗緑の冷月光ベースに対して、本殿砦の大篝火ビーコン（intensity=1450・影あり）が強烈な黄金の光と長い影を落とす！
+const hemiLight = new THREE.HemisphereLight(0x4f9482, 0x1a2218, 1.05);
+scene.add(hemiLight);
+
+const moonLight = new THREE.DirectionalLight(0xa6e6c4, 1.32);
+moonLight.position.set(14, 46, -34);
+moonLight.castShadow = true;
+moonLight.shadow.mapSize.set(2048, 2048);
+moonLight.shadow.camera.left = -36;
+moonLight.shadow.camera.right = 36;
+moonLight.shadow.camera.top = 36;
+moonLight.shadow.camera.bottom = -36;
+moonLight.shadow.camera.near = 4;
+moonLight.shadow.camera.far = 130;
+moonLight.shadow.bias = -0.0005;
+moonLight.shadow.normalBias = 0.06;
+scene.add(moonLight);
+
+const fillLight = new THREE.DirectionalLight(0x2f6f66, 0.30);
+fillLight.position.set(30, 14, 34);
+scene.add(fillLight);
+
+const sound = new SoundFX();
+
+/* --- トースト通知（最大2件・画面を遮らない） --- */
+const toastStack = document.getElementById('toastStack');
+function pushToast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  toastStack.appendChild(el);
+  while (toastStack.children.length > 2) toastStack.firstElementChild.remove();
+  setTimeout(() => el.remove(), 3100);
+}
+
+/* --- HUD DOM参照 --- */
+const waveBadge = document.getElementById('waveBadge');
+const lifeHearts = document.getElementById('lifeHearts');
+const energyVal = document.getElementById('energyVal');
+const energyFill = document.getElementById('energyFill');
+const unitsVal = document.getElementById('unitsVal');
+const killsVal = document.getElementById('killsVal');
+
+const btnPlayPause = document.getElementById('btnPlayPause');
+const btnStartWave = document.getElementById('btnStartWave');
+const readyPill = document.getElementById('readyPill');
+const btnAuto = document.getElementById('btnAuto');
+const btnCam = document.getElementById('btnCam');
+const btnGuide = document.getElementById('btnGuide');
+const btnShader = document.getElementById('btnShader');
+const btnMute = document.getElementById('btnMute');
+const btnReset = document.getElementById('btnReset');
+
+const renderPanel = document.getElementById('renderPanel');
+const btnClosePanel = document.getElementById('btnClosePanel');
+const pipPanel = document.getElementById('pipPanel');
+const gestureStatus = document.getElementById('gestureStatus');
+const chargeFill = document.getElementById('chargeFill');
+const selectBox = document.getElementById('selectBox');
+
+const gestureGuideModal = document.getElementById('gestureGuideModal');
+const btnCloseGuide = document.getElementById('btnCloseGuide');
+const tabShikigami = document.getElementById('tabShikigami');
+const tabEnemies = document.getElementById('tabEnemies');
+const guideSub = document.getElementById('guideSub');
+const guideGrid = document.getElementById('guideGrid');
+const enemyGrid = document.getElementById('enemyGrid');
+
+const mahoBanner = document.getElementById('mahoragaBanner');
+const mahoMeta = document.getElementById('mahoMeta');
+const mahoTimer = document.getElementById('mahoTimer');
+const mahoFill = document.getElementById('mahoFill');
+const zonePill = document.getElementById('zonePill');
+const endModal = document.getElementById('endModal');
+const endTitle = document.getElementById('endTitle');
+const endDesc = document.getElementById('endDesc');
+const btnEndRestart = document.getElementById('btnEndRestart');
+
+/* --- 下部極小アイコンドック --- */
+const dock = document.getElementById('shikigamiDock');
+const dockBtns = {};
+
+for (const u of SHIKIGAMI_LIST) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `shiki-btn ${u.id === 'mahoraga' ? 'maho-btn' : ''}`;
+  btn.title = `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`;
+  btn.innerHTML = `
+    <span class="shiki-key">${u.key}</span>
+    <span class="shiki-icon">${u.icon}</span>
+    <span class="shiki-cost">${u.lifeCost ? '♥-1' : u.cost}</span>
+  `;
+  btn.addEventListener('click', () => game.summon(u.id));
+  dock.appendChild(btn);
+  dockBtns[u.id] = btn;
+}
+
+const game = new ShadowWatchGame({
+  scene,
+  camera,
+  rendererWrapper: cw,
+  sound,
+  onToast: pushToast,
+  onUIUpdate(snap) {
+    if (snap.status === 'ready') {
+      waveBadge.textContent = `待機中 (1/${snap.waveTotal})`;
+    } else if (snap.paused) {
+      waveBadge.textContent = `一時停止 (${snap.waveIndex + 1}/${snap.waveTotal})`;
+    } else {
+      waveBadge.textContent = `${snap.waveName} (${snap.waveIndex + 1}/${snap.waveTotal})`;
+    }
+
+    lifeHearts.textContent = '♥ '.repeat(snap.lives).trim() || '✕';
+    energyVal.textContent = String(Math.floor(snap.energy));
+    energyFill.style.width = `${(snap.energy / snap.maxEnergy) * 100}%`;
+    unitsVal.textContent = String(snap.activeUnits);
+    killsVal.textContent = String(snap.kills);
+
+    readyPill.classList.toggle('hidden', snap.status !== 'ready');
+    const isRunning = snap.status === 'playing' && !snap.paused;
+    btnPlayPause.textContent = isRunning ? '⏸' : '▶';
+    btnPlayPause.classList.toggle('primary', snap.status === 'ready' || snap.paused);
+    btnPlayPause.classList.toggle('active', isRunning);
+
+    btnAuto.classList.toggle('active', snap.autoPlay);
+
+    if (snap.selectedCount > 0) {
+      zonePill.textContent = `🎯 ${snap.selectedSummary}`;
+      zonePill.classList.add('selected');
+      zonePill.classList.remove('water', 'highground');
+    } else {
+      zonePill.textContent = `📍 集結点: ${snap.rallyLabel}`;
+      zonePill.classList.remove('selected');
+      zonePill.classList.toggle('water', Boolean(snap.rallyInWater));
+      zonePill.classList.toggle('highground', Boolean(snap.rallyHighGround));
+    }
+
+    if (snap.mahoragaRemaining > 0) {
+      mahoBanner.classList.remove('hidden');
+      mahoMeta.textContent = `HP ${snap.mahoragaHp}`;
+      mahoTimer.textContent = `${snap.mahoragaRemaining.toFixed(1)}s`;
+      mahoFill.style.width = `${(snap.mahoragaRemaining / 10) * 100}%`;
+    } else {
+      mahoBanner.classList.add('hidden');
+    }
+
+    // 上限なし：呪力（魔虚羅はライフ2以上）だけで召喚可否を判定
+    for (const u of SHIKIGAMI_LIST) {
+      const affordable = u.lifeCost
+        ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
+        : snap.energy >= u.cost;
+      dockBtns[u.id].classList.toggle('disabled', !affordable);
+    }
+
+    if (snap.status === 'victory' || snap.status === 'defeat') {
+      endModal.classList.remove('hidden');
+      endTitle.textContent = snap.status === 'victory' ? '🏆 防衛完了！' : '💀 本殿陥落';
+      endDesc.textContent =
+        snap.status === 'victory'
+          ? `全${snap.waveTotal}波の大軍を守り抜き、${snap.kills}体の呪霊を祓除しました！`
+          : `${snap.waveIndex + 1}波目で本殿を突破されました（祓除数：${snap.kills}体）。`;
+    } else {
+      endModal.classList.add('hidden');
+    }
+  },
+});
+
+/* --- 上部アイコンツールバー操作 --- */
+btnPlayPause.addEventListener('click', () => game.togglePause());
+btnStartWave.addEventListener('click', () => game.startBattle());
+
+btnAuto.addEventListener('click', () => {
+  game.autoPlay = !game.autoPlay;
+  if (game.autoPlay && game.status === 'ready') game.startBattle();
+  pushToast(game.autoPlay ? '🤖 オート指揮 ON' : '✋ 手動RTS指揮へ切替');
+  game._emitUI();
+});
+
+btnMute.addEventListener('click', () => {
+  sound.muted = !sound.muted;
+  btnMute.textContent = sound.muted ? '🔇' : '🔊';
+  btnMute.classList.toggle('active', !sound.muted);
+});
+
+btnReset.addEventListener('click', () => game.reset());
+btnEndRestart.addEventListener('click', () => game.reset());
+
+/* --- 別窓図鑑モーダル（式神＆手印 / 呪霊図鑑） --- */
+const guideMeterMap = {};
+const guideById = Object.fromEntries(TEN_SHADOWS_GUIDE.map((g) => [g.id, g]));
+
+for (const u of SHIKIGAMI_LIST) {
+  const g = guideById[u.id];
+  const item = document.createElement('div');
+  item.className = 'guide-item';
+  const statStr = u.lifeCost
+    ? `♥-1 / HP${u.hp} / 10s`
+    : `呪力${u.cost} / HP${u.hp} / 攻${u.damage}${u.canUseHighGround ? ' / 高台◎' : ''}`;
+  item.innerHTML = `
+    <div class="guide-item-head">
+      <span class="guide-icon">${u.icon}</span>
+      <strong>[${u.key}] ${u.name}</strong>
+      <span class="guide-stat-badge">${statStr}</span>
+      <span class="guide-pct">0%</span>
+    </div>
+    <div class="guide-role">強み：${u.role}</div>
+    <div class="guide-weak">弱点：${u.weakness}</div>
+    <div class="guide-terrain">地形：${u.terrainHint}</div>
+    <div class="guide-divider"></div>
+    <div class="guide-short">🖐 ${g ? g.short : u.gesture}</div>
+    <div class="guide-steps">${g ? g.steps : ''}</div>
+    <div class="guide-tip">コツ：${g ? g.tip : ''}</div>
+    <div class="guide-bar"><div class="guide-bar-fill"></div></div>
+  `;
+  guideGrid.appendChild(item);
+  guideMeterMap[u.id] = {
+    el: item,
+    pct: item.querySelector('.guide-pct'),
+    fill: item.querySelector('.guide-bar-fill'),
+  };
+}
+
+for (const e of ENEMY_LIST) {
+  const item = document.createElement('div');
+  item.className = 'guide-item';
+  const badges = [
+    `HP ${e.hp}`,
+    `速度 ${e.speed}`,
+    `攻 ${e.damage}`,
+    e.flatArmor ? `装甲 -${e.flatArmor}` : null,
+    e.canHitHighGround ? '高台攻撃可' : '高台安全',
+    e.canHitFlying ? '対空あり' : '対空なし',
+    e.ignoreUnits ? '式神無視' : null,
+    e.healAmount ? `回復 +${e.healAmount}` : null,
+  ]
+    .filter(Boolean)
+    .map((s) => `<span>${s}</span>`)
+    .join('');
+
+  item.innerHTML = `
+    <div class="guide-item-head">
+      <span class="guide-icon">${e.icon}</span>
+      <strong>${e.name}</strong>
+      <span class="guide-stat-badge">報酬 +${e.reward}</span>
+    </div>
+    <div class="enemy-stats">${badges}</div>
+    <div class="guide-steps">${e.desc}</div>
+    <div class="enemy-counter">対策：${e.counter}</div>
+  `;
+  enemyGrid.appendChild(item);
+}
+
+function setGuideOpen(open) {
+  gestureGuideModal.classList.toggle('hidden', !open);
+  btnGuide.classList.toggle('active', open);
+}
+btnGuide.addEventListener('click', () => setGuideOpen(gestureGuideModal.classList.contains('hidden')));
+btnCloseGuide.addEventListener('click', () => setGuideOpen(false));
+gestureGuideModal.addEventListener('click', (e) => {
+  if (e.target === gestureGuideModal) setGuideOpen(false);
+});
+
+tabShikigami.addEventListener('click', () => {
+  tabShikigami.classList.add('active');
+  tabEnemies.classList.remove('active');
+  guideGrid.classList.remove('hidden');
+  enemyGrid.classList.add('hidden');
+  guideSub.textContent = '本殿から召喚（上限なし）→ クリック/ドラッグ枠で式神選択 → 高台・水辺・参道へ移動指示（Q全選択 / Tab切替 / WASD視点移動）';
+});
+tabEnemies.addEventListener('click', () => {
+  tabEnemies.classList.add('active');
+  tabShikigami.classList.remove('active');
+  enemyGrid.classList.remove('hidden');
+  guideGrid.classList.add('hidden');
+  guideSub.textContent = '全7種の呪霊特性と高台・対空の相性対策を確認できます';
+});
+
+/* --- カメラ手印（OFF時はPiPごと完全非表示） --- */
+const hands = new HandSignTracker(document.getElementById('camVideo'), document.getElementById('handPip'));
+
+btnCam.addEventListener('click', async () => {
+  if (hands.active) {
+    hands.stop();
+    btnCam.classList.remove('active');
+    pipPanel.classList.add('hidden');
+    pushToast('📷 カメラ手印 OFF');
+  } else {
+    pushToast('📷 カメラ起動中…');
+    const ok = await hands.start();
+    btnCam.classList.toggle('active', ok);
+    pipPanel.classList.toggle('hidden', !ok);
+    if (!ok) pushToast('カメラを利用できませんでした（1〜9キー／下部アイコンで召喚可能）');
+  }
+});
+
+/* --- 描画シェーダー比較ドロワー（デフォルト非表示・🎨 / R で開閉） --- */
+const layerToggleList = document.getElementById('layerToggleList');
+const layerExplain = document.getElementById('layerExplain');
+const btnPresetRaw = document.getElementById('btnPresetRaw');
+const btnPresetLight = document.getElementById('btnPresetLight');
+const btnPresetFull = document.getElementById('btnPresetFull');
+
+function setShaderDrawerOpen(open) {
+  renderPanel.classList.toggle('hidden', !open);
+  btnShader.classList.toggle('active', open);
+}
+btnShader.addEventListener('click', () => setShaderDrawerOpen(renderPanel.classList.contains('hidden')));
+btnClosePanel.addEventListener('click', () => setShaderDrawerOpen(false));
+
+const btnSplit = document.createElement('button');
+btnSplit.type = 'button';
+btnSplit.className = 'preset-btn split-toggle-btn';
+btnSplit.textContent = '🌗 左右スプリット比較: OFF';
+layerToggleList.parentNode.insertBefore(btnSplit, layerToggleList);
+
+const splitHandle = document.createElement('div');
+splitHandle.className = 'split-handle';
+splitHandle.innerHTML = '<div class="split-knob">⇄</div>';
+document.body.appendChild(splitHandle);
+
+const checkboxes = {};
+for (const layer of RENDER_LAYERS) {
+  const row = document.createElement('label');
+  row.className = 'layer-row';
+  row.innerHTML = `<span>${layer.label}</span><input type="checkbox" checked />`;
+  const cb = row.querySelector('input');
+  cb.addEventListener('change', () => {
+    cw.setLayer(layer.key, cb.checked);
+    layerExplain.innerHTML = `<strong>${layer.label}：</strong>${layer.desc}`;
+    syncPresets();
+  });
+  row.addEventListener('mouseenter', () => {
+    layerExplain.innerHTML = `<strong>${layer.label}：</strong>${layer.desc}`;
+  });
+  layerToggleList.appendChild(row);
+  checkboxes[layer.key] = cb;
+}
+
+function syncCheckboxes() {
+  for (const l of RENDER_LAYERS) checkboxes[l.key].checked = cw.layers[l.key];
+}
+function syncPresets() {
+  const vals = Object.values(cw.layers);
+  const allOn = vals.every(Boolean);
+  const allOff = vals.every((v) => !v);
+  btnPresetRaw.classList.toggle('active', allOff);
+  btnPresetFull.classList.toggle('active', allOn);
+  btnPresetLight.classList.toggle('active', !allOn && !allOff);
+}
+
+btnPresetRaw.addEventListener('click', () => { cw.setPreset('raw'); syncCheckboxes(); syncPresets(); });
+btnPresetLight.addEventListener('click', () => { cw.setPreset('light'); syncCheckboxes(); syncPresets(); });
+btnPresetFull.addEventListener('click', () => { cw.setPreset('full'); syncCheckboxes(); syncPresets(); });
+
+btnSplit.addEventListener('click', () => {
+  if (!cw.splitEnabled) { cw.setPreset('full'); syncCheckboxes(); syncPresets(); }
+  cw.setSplit(!cw.splitEnabled, cw.splitPos);
+  btnSplit.classList.toggle('active', cw.splitEnabled);
+  btnSplit.textContent = `🌗 左右スプリット比較: ${cw.splitEnabled ? 'ON' : 'OFF'}`;
+  splitHandle.classList.toggle('visible', cw.splitEnabled);
+  splitHandle.style.left = `${cw.splitPos * 100}%`;
+});
+
+let dragSplit = false;
+splitHandle.addEventListener('pointerdown', (e) => { dragSplit = true; splitHandle.setPointerCapture(e.pointerId); });
+window.addEventListener('pointermove', (e) => {
+  if (!dragSplit) return;
+  cw.setSplit(true, e.clientX / window.innerWidth);
+  splitHandle.style.left = `${cw.splitPos * 100}%`;
+});
+window.addEventListener('pointerup', () => { dragSplit = false; });
+
+/* --- RTS ポインター操作（左クリック選択/移動・左ドラッグ枠選択・右ドラッグカメラパン・右クリック移動） --- */
+let ptrMode = null; // 'left' | 'pan'
+let ptrStartX = 0;
+let ptrStartY = 0;
+let ptrLastX = 0;
+let ptrLastY = 0;
+let ptrDragged = false;
+let ptrShift = false;
+
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 0) {
+    ptrMode = 'left';
+    ptrStartX = e.clientX;
+    ptrStartY = e.clientY;
+    ptrLastX = e.clientX;
+    ptrLastY = e.clientY;
+    ptrDragged = false;
+    ptrShift = e.shiftKey;
+  } else if (e.button === 2 || e.button === 1) {
+    ptrMode = 'pan';
+    ptrStartX = e.clientX;
+    ptrStartY = e.clientY;
+    ptrLastX = e.clientX;
+    ptrLastY = e.clientY;
+    ptrDragged = false;
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!ptrMode) return;
+  const dist = Math.hypot(e.clientX - ptrStartX, e.clientY - ptrStartY);
+  if (dist > 7) ptrDragged = true;
+
+  if (ptrMode === 'left' && ptrDragged) {
+    const minX = Math.min(ptrStartX, e.clientX);
+    const minY = Math.min(ptrStartY, e.clientY);
+    const w = Math.abs(e.clientX - ptrStartX);
+    const h = Math.abs(e.clientY - ptrStartY);
+    selectBox.classList.remove('hidden');
+    selectBox.style.left = `${minX}px`;
+    selectBox.style.top = `${minY}px`;
+    selectBox.style.width = `${w}px`;
+    selectBox.style.height = `${h}px`;
+  } else if (ptrMode === 'pan' && ptrDragged) {
+    const dx = e.clientX - ptrLastX;
+    const dy = e.clientY - ptrLastY;
+    panCameraByScreenDelta(dx, dy);
+  }
+  ptrLastX = e.clientX;
+  ptrLastY = e.clientY;
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!ptrMode) return;
+  const mode = ptrMode;
+  ptrMode = null;
+  selectBox.classList.add('hidden');
+
+  const rect = canvas.getBoundingClientRect();
+  const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+  if (mode === 'left') {
+    if (ptrDragged) {
+      game.selectUnitsInScreenRect(ptrStartX, ptrStartY, e.clientX, e.clientY, rect, ptrShift);
+    } else {
+      const picked = game.pickUnitByScreen(e.clientX, e.clientY, rect);
+      if (picked) {
+        game.selectUnit(picked, ptrShift);
+      } else {
+        game.handleGroundClick(nx, ny, false);
+      }
+    }
+  } else if (mode === 'pan' && !ptrDragged && e.button === 2) {
+    // 短い右クリックはRTS移動命令
+    game.handleGroundClick(nx, ny, true);
+  }
+});
+
+// 画面スクリーン空間デルタからアイソメトリック地面平面のパン量を算出
+function panCameraByScreenDelta(dxPx, dyPx) {
+  const worldPerPx = (BASE_FRUSTUM_H / camZoom) / Math.max(1, window.innerHeight);
+  // Camera right & horizontal-forward axes on XZ plane
+  const fwd = new THREE.Vector3(-camOffset.x, 0, -camOffset.z).normalize();
+  const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+  camTarget.addScaledVector(right, -dxPx * worldPerPx * 1.15);
+  camTarget.addScaledVector(fwd, dyPx * worldPerPx * 1.55);
+  camTarget.x = Math.max(-16, Math.min(16, camTarget.x));
+  camTarget.z = Math.max(-16, Math.min(16, camTarget.z));
+}
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY > 0 ? 0.91 : 1.1;
+  camZoom = Math.min(2.35, Math.max(0.72, camZoom * factor));
+  camera.zoom = camZoom;
+  camera.updateProjectionMatrix();
+}, { passive: false });
+
+/* --- キーボード操作（WASD/矢印パン・1-9召喚・Q全選択・Tab切替・Space開戦/停止） --- */
+const keysHeld = new Set();
+
+window.addEventListener('keydown', (e) => {
+  const lower = e.key.toLowerCase();
+  keysHeld.add(lower);
+
+  if (e.key === 'Escape') {
+    if (!gestureGuideModal.classList.contains('hidden')) {
+      setGuideOpen(false);
+    } else if (!renderPanel.classList.contains('hidden')) {
+      setShaderDrawerOpen(false);
+    } else {
+      game.clearSelection();
+    }
+    return;
+  }
+  if (e.code === 'Space') {
+    e.preventDefault();
+    game.togglePause();
+    return;
+  }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    game.cycleUnitSelection();
+    return;
+  }
+  if (lower === 'q') {
+    const n = game.selectAllUnits();
+    if (n > 0) pushToast(`🎯 全式神（${n}体）を選択`);
+    return;
+  }
+  const unit = SHIKIGAMI_LIST.find((u) => u.key === e.key);
+  if (unit) game.summon(unit.id);
+  if (e.key === '0') {
+    const isFull = Object.values(cw.layers).every(Boolean);
+    cw.setPreset(isFull ? 'raw' : 'full');
+    syncCheckboxes();
+    syncPresets();
+    pushToast(isFull ? '🎨 RAW（素の3D）表示' : '🎨 FULL（完成シェーダー）表示');
+  }
+  if (lower === 'r') setShaderDrawerOpen(renderPanel.classList.contains('hidden'));
+  if (lower === 'h') setGuideOpen(gestureGuideModal.classList.contains('hidden'));
+  if (lower === 'v') {
+    camZoom = 1.0;
+    camTarget.copy(DEFAULT_TARGET);
+    camera.zoom = camZoom;
+    camera.updateProjectionMatrix();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  keysHeld.delete(e.key.toLowerCase());
+});
+
+window.addEventListener('resize', () => {
+  const b = makeOrthoBounds(window.innerWidth, window.innerHeight);
+  camera.left = b.left;
+  camera.right = b.right;
+  camera.top = b.top;
+  camera.bottom = b.bottom;
+  camera.updateProjectionMatrix();
+  cw.resize(window.innerWidth, window.innerHeight);
+});
+
+/* --- 自動テスト＆デバッグ用フック --- */
+window.advanceTime = (ms) => {
+  const steps = Math.max(1, Math.round(ms / 16));
+  const dt = ms / 1000 / steps;
+  for (let i = 0; i < steps; i++) game.update(dt);
+};
+window.render_game_to_text = () => JSON.stringify(game.getSnapshot(), null, 2);
+window.__game = game;
+
+/* --- メインループ --- */
+const clock = new THREE.Clock();
+let elapsed = 0;
+const panFwd = new THREE.Vector3(-camOffset.x, 0, -camOffset.z).normalize();
+const panRight = new THREE.Vector3().crossVectors(panFwd, new THREE.Vector3(0, 1, 0)).normalize();
+
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+
+  // WASD / 矢印キーによる滑らかなカメラパン
+  const panSpd = (22 / camZoom) * dt;
+  if (keysHeld.has('w') || keysHeld.has('arrowup')) camTarget.addScaledVector(panFwd, panSpd);
+  if (keysHeld.has('s') || keysHeld.has('arrowdown')) camTarget.addScaledVector(panFwd, -panSpd);
+  if (keysHeld.has('d') || keysHeld.has('arrowright')) camTarget.addScaledVector(panRight, panSpd);
+  if (keysHeld.has('a') || keysHeld.has('arrowleft')) camTarget.addScaledVector(panRight, -panSpd);
+  camTarget.x = Math.max(-16, Math.min(16, camTarget.x));
+  camTarget.z = Math.max(-16, Math.min(16, camTarget.z));
+
+  if (hands.active) {
+    const res = hands.update(dt);
+    chargeFill.style.width = `${res.progress * 100}%`;
+    if (res.sign) {
+      const spec = SHIKIGAMI_LIST.find((u) => u.id === res.sign);
+      const pct = Math.round((res.confidence || 0) * 100);
+      gestureStatus.textContent = `認識：${spec?.icon ?? ''} ${spec?.name ?? res.sign} ${pct}%`;
+    } else {
+      const hTxt = res.handCount >= 2 ? '両手検出中' : res.handCount === 1 ? '片手検出' : '手未検出';
+      gestureStatus.textContent = `${hTxt} — 手印で召喚`;
+    }
+    if (res.scores && !gestureGuideModal.classList.contains('hidden')) {
+      for (const [id, m] of Object.entries(guideMeterMap)) {
+        const v = Math.round((res.scores[id] || 0) * 100);
+        m.pct.textContent = `${v}%`;
+        m.fill.style.width = `${v}%`;
+        m.el.classList.toggle('matched', res.sign === id);
+      }
+    }
+    if (res.triggered) game.summon(res.triggered);
+  }
+
+  game.update(dt);
+
+  const shake = game.vfx.getShakeOffset();
+  camera.position.copy(camTarget).add(camOffset).add(shake);
+  camera.lookAt(camTarget);
+
+  cw.render(scene, camera, dt, elapsed, {
+    moonLight,
+    hemiLight,
+    fillLight,
+    bonfireLights: game.diorama.bonfireLights,
+  });
+}
+loop();

@@ -1,0 +1,1318 @@
+// src/game.js
+// Unlimited-squad RTS Ten Shadows defense on the grand 56x38 floating mountain-shrine island.
+// - All shikigami deploy from the East Main Shrine courtyard (no mid-map teleporting).
+// - Players select units (click / Shift+click / drag-box / A / Tab) and command them to
+//   High Ground bastions (+35% range, +25% knockback, melee-safe), Lotus River, Straight Lane, or Nue orbit points.
+// - No artificial unit cap; balanced by Cursed Energy economy and large multi-archetype enemy armies.
+import * as THREE from 'three';
+import {
+  MAX_ENERGY,
+  START_ENERGY,
+  ENERGY_REGEN,
+  START_LIVES,
+  HIGH_GROUND_RANGE_MULT,
+  HIGH_GROUND_KB_MULT,
+  SHIKIGAMI_MAP,
+  ENEMY_TYPES,
+  WAVES,
+} from './config.js';
+import {
+  createShikigamiModel,
+  createEnemyModel,
+  animateShikigami,
+  animateEnemy,
+} from './models.js';
+import { createShrineDiorama } from './diorama.js';
+import { VFXManager } from './vfx.js';
+
+function createHpBar(width = 0.95, yOffset = 1.65, fillColor = 0x52f29c) {
+  const group = new THREE.Group();
+  group.position.y = yOffset;
+
+  const bg = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 0.06, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0x0b0e18, side: THREE.DoubleSide })
+  );
+  const fillMat = new THREE.MeshBasicMaterial({ color: fillColor, side: THREE.DoubleSide });
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.09), fillMat);
+  fill.position.z = 0.01;
+  group.add(bg, fill);
+
+  return { group, fill, width };
+}
+
+export class ShadowWatchGame {
+  constructor({ scene, camera, rendererWrapper, sound, onToast, onUIUpdate }) {
+    this.scene = scene;
+    this.camera = camera;
+    this.cw = rendererWrapper;
+    this.sound = sound;
+    this.onToast = onToast || (() => {});
+    this.onUIUpdate = onUIUpdate || (() => {});
+
+    this.diorama = createShrineDiorama();
+    this.scene.add(this.diorama.group);
+    this.cw.setLightAnchors(
+      this.diorama.bonfires.map((b) => ({
+        pos: b.origin,
+        color: b.colorHex ?? 0xff8a3a,
+        gain: b.mistGain ?? 1.0,
+      }))
+    );
+
+    this.vfx = new VFXManager(this.scene);
+
+    this.raycaster = new THREE.Raycaster();
+    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.5);
+
+    this.units = [];
+    this.enemies = [];
+    this.spawnQueue = [];
+    this.selectedIds = new Set();
+    this.autoPlay = false; // 手動RTSが標準
+    this.paused = false;
+    this.autoTimer = 0;
+
+    this.rallyPoint = new THREE.Vector3(4.4, this.diorama.getGroundY(4.4, -2.0), -2.0);
+    this.rallyLabel = this.diorama.describeZone(4.4, -2.0);
+
+    this.reset();
+  }
+
+  reset() {
+    for (const u of this.units) {
+      if (u.orbitRing) this.vfx.removeOrbitRing(u.orbitRing);
+      this.scene.remove(u.mesh);
+    }
+    for (const e of this.enemies) this.scene.remove(e.mesh);
+    this.units = [];
+    this.enemies = [];
+    this.spawnQueue = [];
+    this.selectedIds.clear();
+
+    this.lives = START_LIVES;
+    this.energy = START_ENERGY;
+    this.kills = 0;
+    this.elapsed = 0;
+    this.status = 'ready';
+    this.paused = false;
+
+    // 初期集結点は中央関所鳥居（式神は北東の本殿前から召喚され、起伏ある丘・渓流・水たまりへ移動指示）
+    this.rallyPoint.set(4.4, this.diorama.getGroundY(4.4, -2.0), -2.0);
+    this.rallyLabel = this.diorama.describeZone(4.4, -2.0);
+    this.diorama.setRallyPoint(this.rallyPoint);
+
+    this.waveIndex = 0;
+    this.waveDelay = 2.4;
+    this.spawnTimer = 0;
+    this.mahoragaUnit = null;
+    this.cw.setMood('normal');
+
+    this.onToast('影守 待機中 — 本殿から式神を召喚し、自然の丘・渓流・水たまりへ移動指示！');
+    this._emitUI();
+  }
+
+  startBattle() {
+    if (this.status !== 'ready') return false;
+    this.status = 'playing';
+    this.paused = false;
+    this._queueWave(0);
+    this._emitUI();
+    return true;
+  }
+
+  togglePause() {
+    if (this.status === 'ready') {
+      this.startBattle();
+      return;
+    }
+    if (this.status !== 'playing') return;
+    this.paused = !this.paused;
+    this.onToast(this.paused ? '⏸ 一時停止' : '▶ 戦闘再開');
+    this._emitUI();
+  }
+
+  _queueWave(idx) {
+    const wave = WAVES[idx];
+    if (!wave) return;
+    this.spawnQueue = [];
+    for (const grp of wave.spawns) {
+      for (let i = 0; i < grp.count; i++) {
+        this.spawnQueue.push({ type: grp.type, delay: grp.interval });
+      }
+    }
+    this.spawnTimer = 0.85;
+    this.onToast(`【${wave.name}】呪霊の大群が西崖の洞窟から侵攻開始！`);
+    this._refreshMood();
+  }
+
+  _refreshMood() {
+    if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+      this.cw.setMood('mahoraga');
+      return;
+    }
+    const wave = WAVES[this.waveIndex];
+    const hasBoss =
+      this.enemies.some((e) => !e.dead && e.typeId === 'boss') ||
+      (wave && wave.spawns.some((s) => s.type === 'boss') && this.spawnQueue.some((s) => s.type === 'boss'));
+    this.cw.setMood(hasBoss ? 'boss' : 'normal');
+  }
+
+  // Raymarch + binary refine onto continuous sculpted Bonkei heightfield for exact 3D clicking on hills & puddles
+  raycastIsland(ndcX, ndcY) {
+    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const ray = this.raycaster.ray;
+    const topPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -5.6);
+    const botPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.4);
+    const pTop = new THREE.Vector3();
+    const pBot = new THREE.Vector3();
+    if (!ray.intersectPlane(topPlane, pTop) || !ray.intersectPlane(botPlane, pBot)) {
+      const fallback = new THREE.Vector3();
+      if (!ray.intersectPlane(this.groundPlane, fallback)) return null;
+      if (Math.abs(fallback.x) > 22.4 || Math.abs(fallback.z) > 22.4) return null;
+      fallback.y = this.diorama.getGroundY(fallback.x, fallback.z);
+      return fallback;
+    }
+
+    const steps = 28;
+    const cur = new THREE.Vector3();
+    let prevT = 0;
+    let found = false;
+    let lo = 0;
+    let hi = 1;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      cur.lerpVectors(pTop, pBot, t);
+      if (Math.abs(cur.x) <= 22.6 && Math.abs(cur.z) <= 22.6) {
+        const gh = this.diorama.getGroundY(cur.x, cur.z);
+        if (cur.y <= gh) {
+          lo = prevT;
+          hi = t;
+          found = true;
+          break;
+        }
+      }
+      prevT = t;
+    }
+    if (!found) return null;
+    for (let k = 0; k < 8; k++) {
+      const mid = (lo + hi) * 0.5;
+      cur.lerpVectors(pTop, pBot, mid);
+      const gh = this.diorama.getGroundY(cur.x, cur.z);
+      if (cur.y <= gh) hi = mid;
+      else lo = mid;
+    }
+    cur.lerpVectors(pTop, pBot, hi);
+    if (Math.abs(cur.x) > 22.4 || Math.abs(cur.z) > 22.4) return null;
+    cur.y = this.diorama.getGroundY(cur.x, cur.z);
+    return cur;
+  }
+
+  setRallyWorldPoint(x, z) {
+    const cx = Math.max(-21.2, Math.min(21.2, x));
+    const cz = Math.max(-21.2, Math.min(21.2, z));
+    this.rallyPoint.set(cx, this.diorama.getGroundY(cx, cz), cz);
+    this.rallyLabel = this.diorama.describeZone(cx, cz);
+    this.diorama.setRallyPoint(this.rallyPoint);
+    this._emitUI();
+    return true;
+  }
+
+  /* --- RTS ユニット選択＆移動命令システム --- */
+  _syncSelectionVisuals() {
+    for (const u of this.units) {
+      if (u.selectRing) {
+        u.selectRing.visible = !u.dead && this.selectedIds.has(u.id);
+      }
+    }
+  }
+
+  getSelectedUnits() {
+    return this.units.filter((u) => !u.dead && this.selectedIds.has(u.id));
+  }
+
+  clearSelection() {
+    if (this.selectedIds.size === 0) return;
+    this.selectedIds.clear();
+    this._syncSelectionVisuals();
+    this._emitUI();
+  }
+
+  selectAllUnits() {
+    this.selectedIds.clear();
+    for (const u of this.units) {
+      if (!u.dead) this.selectedIds.add(u.id);
+    }
+    this._syncSelectionVisuals();
+    this._emitUI();
+    return this.selectedIds.size;
+  }
+
+  cycleUnitSelection() {
+    const alive = this.units.filter((u) => !u.dead);
+    if (alive.length === 0) return null;
+    const curId = this.selectedIds.size === 1 ? [...this.selectedIds][0] : null;
+    const idx = curId ? alive.findIndex((u) => u.id === curId) : -1;
+    const next = alive[(idx + 1) % alive.length];
+    this.selectedIds.clear();
+    this.selectedIds.add(next.id);
+    this._syncSelectionVisuals();
+    this._emitUI();
+    return next;
+  }
+
+  selectUnit(unit, additive = false) {
+    if (!unit || unit.dead) return;
+    if (!additive) {
+      this.selectedIds.clear();
+      this.selectedIds.add(unit.id);
+    } else if (this.selectedIds.has(unit.id)) {
+      this.selectedIds.delete(unit.id);
+    } else {
+      this.selectedIds.add(unit.id);
+    }
+    this._syncSelectionVisuals();
+    this._emitUI();
+  }
+
+  pickUnitByScreen(clientX, clientY, rect) {
+    let best = null;
+    let bestDist = 34; // Generous 34px click radius so selecting moving/flying units feels effortless
+    const v = new THREE.Vector3();
+    for (const u of this.units) {
+      if (u.dead) continue;
+      v.copy(u.mesh.position);
+      v.y += u.spec.flying ? 1.5 : 0.75;
+      v.project(this.camera);
+      const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  selectUnitsInScreenRect(x0, y0, x1, y1, rect, additive = false) {
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+    if (!additive) this.selectedIds.clear();
+    const v = new THREE.Vector3();
+    let count = 0;
+    for (const u of this.units) {
+      if (u.dead) continue;
+      v.copy(u.mesh.position);
+      v.y += u.spec.flying ? 1.4 : 0.65;
+      v.project(this.camera);
+      const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+        this.selectedIds.add(u.id);
+        count++;
+      }
+    }
+    this._syncSelectionVisuals();
+    this._emitUI();
+    return count;
+  }
+
+  commandSelectedUnits(worldX, worldZ) {
+    const selected = this.getSelectedUnits();
+    if (selected.length === 0) return false;
+
+    const tx = Math.max(-21.2, Math.min(21.2, worldX));
+    const tz = Math.max(-21.2, Math.min(21.2, worldZ));
+    const hg = this.diorama.getHighGroundAt(tx, tz, 0.0);
+    const groundY = this.diorama.getGroundY(tx, tz);
+
+    this.vfx.spawnMoveOrder(new THREE.Vector3(tx, groundY, tz), Boolean(hg));
+
+    let rejectedHighGround = false;
+    const n = selected.length;
+
+    selected.forEach((u, idx) => {
+      // Spread multiple units neatly into a small ring around destination
+      const spreadR = n === 1 ? 0 : Math.min(2.0, 0.9 + n * 0.14);
+      const angle = (idx / Math.max(1, n)) * Math.PI * 2;
+      let fx = tx + Math.cos(angle) * spreadR;
+      let fz = tz + Math.sin(angle) * spreadR;
+
+      if (u.typeId === 'nue') {
+        // 鵺：指定地点へ円旋回の中心を移動！
+        u.orbitCenter.set(tx, 0.1, tz);
+        if (u.orbitRing) {
+          u.orbitRing.position.set(tx, groundY + 0.06, tz);
+        }
+        return;
+      }
+
+      if (hg && u.spec.canUseHighGround) {
+        // Natural elevated hillside vantage: smoothly march up the slope and hold high ground!
+        fx = Math.max(-20.5, Math.min(20.5, fx));
+        fz = Math.max(-20.5, Math.min(20.5, fz));
+        u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
+        u.holdHighGround = true;
+        u.moveOrderActive = true;
+      } else {
+        if (hg && !u.spec.canUseHighGround) rejectedHighGround = true;
+        u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
+        u.holdHighGround = false;
+        u.moveOrderActive = true;
+      }
+    });
+
+    if (rejectedHighGround) {
+      this.onToast('⛰ 丘の上へ移動中（高所射程ボーナスは満象・円鹿・蝦蟇のみ発動）');
+    } else if (hg) {
+      this.onToast(`⛰ ${hg.name}へ配置命令！（標高差ボーナス：射程+35%・撃退+25%・近接安全）`);
+    }
+    this._emitUI();
+    return true;
+  }
+
+  // Unified pointer click helper (used by main.js when clicking on canvas without drag)
+  handleGroundClick(ndcX, ndcY, isRightClick = false) {
+    const hit = this.raycastIsland(ndcX, ndcY);
+    if (!hit) return false;
+    if (this.selectedIds.size > 0) {
+      return this.commandSelectedUnits(hit.x, hit.z);
+    }
+    if (!isRightClick) {
+      return this.setRallyWorldPoint(hit.x, hit.z);
+    }
+    return false;
+  }
+
+  getActiveNormalCount() {
+    return this.units.filter((u) => !u.dead && !u.isMahoraga).length;
+  }
+
+  summon(typeId, fromPlayer = true) {
+    if (this.status === 'ready') {
+      this.startBattle();
+    }
+    if (this.status !== 'playing') return false;
+    const spec = SHIKIGAMI_MAP[typeId];
+    if (!spec) return false;
+
+    if (fromPlayer && this.paused) {
+      this.paused = false;
+    }
+    if (fromPlayer && this.autoPlay) {
+      this.autoPlay = false;
+      this.onToast('手動指揮へ切替');
+    }
+
+    // すべての式神は北東の「本殿前・召喚陣」から出撃！
+    const origin = this.diorama.shrineSpawnPos;
+    const jitterA = Math.random() * Math.PI * 2;
+    const jitterR = 0.35 + Math.random() * 0.65;
+    const sx = origin.x + Math.cos(jitterA) * jitterR;
+    const sz = origin.z + Math.sin(jitterA) * jitterR;
+    const spawnPos = new THREE.Vector3(sx, this.diorama.getGroundY(sx, sz) + 0.04, sz);
+
+    // 魔虚羅（ライフ1消費・10秒間降臨・無敵ではない高火力近接剣士）
+    if (typeId === 'mahoraga') {
+      if (this.mahoragaUnit) {
+        this.onToast('魔虚羅はすでに降臨中です！');
+        return false;
+      }
+      if (this.lives <= 1) {
+        this.onToast('残りライフ1のため魔虚羅を召喚できません（最低ライフ2必要）');
+        return false;
+      }
+      this.lives -= 1;
+      const mesh = createShikigamiModel('mahoraga');
+      mesh.position.copy(spawnPos);
+
+      const hpBar = createHpBar(1.35, 2.55, 0xf2c85b);
+      const selectRing = this.vfx.createSelectionRing(1.25);
+      mesh.add(hpBar.group, selectRing);
+      this.scene.add(mesh);
+
+      const unit = {
+        id: `maho_${Date.now()}`,
+        typeId: 'mahoraga',
+        spec,
+        isMahoraga: true,
+        hp: spec.hp,
+        maxHp: spec.hp,
+        mesh,
+        hpBar,
+        selectRing,
+        cooldown: 0.2,
+        attackAnim: 1.0,
+        summonProgress: 0,
+        hitFlash: 0,
+        remaining: spec.duration,
+        assignedPos: this.rallyPoint.clone(),
+        holdHighGround: false,
+        moveOrderActive: false,
+        onHighGround: false,
+      };
+      this.units.push(unit);
+      this.mahoragaUnit = unit;
+      this._refreshMood();
+      this.vfx.spawnShadowSummon(spawnPos, true);
+      this.sound.playSummon(true);
+      this.onToast('☸️ 本殿より「魔虚羅」降臨！（10秒間・高火力決戦剣士）');
+      this._emitUI();
+      return true;
+    }
+
+    // 通常式神：上限なし！呪力のみで自由に編成
+    if (this.energy < spec.cost) {
+      if (fromPlayer) this.onToast(`呪力不足（必要: ${spec.cost} / 現在: ${Math.floor(this.energy)}）`);
+      return false;
+    }
+
+    this.energy -= spec.cost;
+    const mesh = createShikigamiModel(typeId);
+    mesh.position.copy(spawnPos);
+    mesh.lookAt(this.rallyPoint.x, spawnPos.y, this.rallyPoint.z);
+
+    const hpBar = createHpBar(0.95, typeId === 'nue' ? 2.45 : 1.75, 0x56f0a5);
+    const selectRing = this.vfx.createSelectionRing(typeId === 'elephant' ? 1.25 : 0.95);
+    mesh.add(hpBar.group, selectRing);
+    this.scene.add(mesh);
+
+    let orbitCenter = null;
+    let orbitRadius = 0;
+    let orbitAngle = 0;
+    let orbitRing = null;
+
+    if (typeId === 'nue') {
+      // 鵺も本殿から飛び立ち、集結点を中心に円旋回開始！
+      orbitCenter = this.rallyPoint.clone();
+      orbitCenter.y = 0.1;
+      orbitRadius = spec.orbitRadius || 3.3;
+      orbitAngle = Math.random() * Math.PI * 2;
+      orbitRing = this.vfx.createOrbitRing(orbitRadius);
+      orbitRing.position.set(orbitCenter.x, this.diorama.getGroundY(orbitCenter.x, orbitCenter.z) + 0.06, orbitCenter.z);
+    }
+
+    const rallyHG = this.diorama.getHighGroundAt(this.rallyPoint.x, this.rallyPoint.z, 0.0);
+    const assigned = this.rallyPoint.clone();
+    const holdHG = Boolean(rallyHG && spec.canUseHighGround);
+    if (!holdHG) {
+      assigned.x += (Math.random() - 0.5) * 1.8;
+      assigned.z += (Math.random() - 0.5) * 1.8;
+    }
+
+    const newUnit = {
+      id: `${typeId}_${Date.now()}_${Math.random()}`,
+      typeId,
+      spec,
+      isMahoraga: false,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      mesh,
+      hpBar,
+      selectRing,
+      cooldown: 0.25,
+      attackAnim: 0,
+      summonProgress: 0,
+      hitFlash: 0,
+      restrainedTarget: null,
+      targetDist: 2.4,
+      assignedPos: assigned,
+      holdHighGround: holdHG,
+      moveOrderActive: true,
+      onHighGround: false,
+      orbitCenter,
+      orbitRadius,
+      orbitAngle,
+      orbitRing,
+      chargeMomentum: 0,
+      prevMoveDir: null,
+      rippleTimer: 0,
+      inWater: false,
+    };
+
+    this.units.push(newUnit);
+
+    // プレイヤー手動召喚時は直感的にすぐ移動指示できるよう自動でその式神を選択状態にする
+    if (fromPlayer) {
+      this.selectedIds.clear();
+      this.selectedIds.add(newUnit.id);
+      this._syncSelectionVisuals();
+    }
+
+    this.vfx.spawnShadowSummon(spawnPos, false);
+    this.sound.playSummon(false);
+
+    if (typeId === 'elephant') {
+      this.onToast('🐘 満象が本殿より出撃！見晴らしの丘・段丘へ送ると標高差で射程＆撃退強化');
+    } else if (typeId === 'toad') {
+      this.onToast('🐸 蝦蟇が本殿より出撃！遣水の渓流・小さな水たまりで俊敏に活動します');
+    } else if (typeId === 'nue') {
+      this.onToast('🦉 鵺が本殿より飛翔！任意の地点クリックで旋回中心を変更できます');
+    } else {
+      this.onToast(`${spec.icon} ${spec.name} が本殿より出撃！（クリックで移動指示）`);
+    }
+    this._emitUI();
+    return true;
+  }
+
+  _spawnEnemy(typeId) {
+    const base = ENEMY_TYPES[typeId];
+    if (!base) return;
+    const scaleHp = 1 + this.waveIndex * 0.08;
+    const scaleDmg = 1 + this.waveIndex * 0.04;
+    const mesh = createEnemyModel(typeId);
+    const start = this.diorama.pathWaypoints[0].clone();
+    if (typeId === 'swarm') {
+      start.z += (Math.random() - 0.5) * 1.4;
+    } else {
+      start.z += (Math.random() - 0.5) * 0.6;
+    }
+    mesh.position.copy(start);
+
+    const barW = typeId === 'boss' ? 1.65 : typeId === 'armored' ? 1.1 : typeId === 'swarm' ? 0.58 : 0.88;
+    const barY = typeId === 'boss' ? 2.65 : typeId === 'armored' ? 2.0 : typeId === 'swarm' ? 1.05 : 1.6;
+    const barColor = typeId === 'shaman' ? 0x58f09c : typeId === 'armored' ? 0xc0a0ff : 0xff5277;
+    const hpBar = createHpBar(barW, barY, barColor);
+    mesh.add(hpBar.group);
+    this.scene.add(mesh);
+
+    const maxHp = Math.round(base.hp * scaleHp);
+    this.enemies.push({
+      id: `${typeId}_${Date.now()}_${Math.random()}`,
+      typeId,
+      spec: { ...base, damage: Math.round(base.damage * scaleDmg) },
+      hp: maxHp,
+      maxHp,
+      mesh,
+      hpBar,
+      wpIndex: 1,
+      cooldown: 0.4,
+      healCooldown: base.healCooldown ? base.healCooldown * 0.55 : 0,
+      attackAnim: 0,
+      hitFlash: 0,
+      slowTimer: 0,
+      bindTimer: 0,
+    });
+  }
+
+  _damageEnemy(enemy, rawDmg) {
+    if (enemy.dead) return 0;
+    const flatArmor = enemy.spec.flatArmor || 0;
+    const dmg = Math.max(3, rawDmg - flatArmor);
+    enemy.hp -= dmg;
+    enemy.hitFlash = 1.0;
+    if (enemy.hp <= 0 && !enemy.dead) {
+      enemy.dead = true;
+      this.kills += 1;
+      this.energy = Math.min(MAX_ENERGY, this.energy + enemy.spec.reward);
+      this.sound.playKill();
+      this.scene.remove(enemy.mesh);
+    }
+    return dmg;
+  }
+
+  _pushEnemyBack(enemy, rawDist) {
+    if (enemy.dead) return;
+    const waypoints = this.diorama.pathWaypoints;
+    const resist = enemy.spec.knockbackResist ?? 1.0;
+    let remaining = rawDist * resist;
+
+    while (remaining > 0.02 && enemy.wpIndex > 0) {
+      const prevWp = waypoints[enemy.wpIndex - 1];
+      const dx = prevWp.x - enemy.mesh.position.x;
+      const dz = prevWp.z - enemy.mesh.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.01) {
+        if (enemy.wpIndex > 1) {
+          enemy.wpIndex -= 1;
+          continue;
+        }
+        break;
+      }
+      if (dist <= remaining && enemy.wpIndex > 1) {
+        enemy.mesh.position.x = prevWp.x;
+        enemy.mesh.position.z = prevWp.z;
+        enemy.wpIndex -= 1;
+        remaining -= dist;
+      } else {
+        const move = Math.min(remaining, dist);
+        enemy.mesh.position.x += (dx / dist) * move;
+        enemy.mesh.position.z += (dz / dist) * move;
+        break;
+      }
+    }
+    enemy.mesh.position.y = this.diorama.getGroundY(enemy.mesh.position.x, enemy.mesh.position.z) + 0.04;
+  }
+
+  _damageUnit(unit, dmg) {
+    if (unit.dead || unit.spec.invulnerable) return;
+    unit.hp -= dmg;
+    unit.hitFlash = 1.0;
+    if (unit.hp <= 0 && !unit.dead) {
+      unit.dead = true;
+      this.selectedIds.delete(unit.id);
+      if (unit.orbitRing) {
+        this.vfx.removeOrbitRing(unit.orbitRing);
+        unit.orbitRing = null;
+      }
+      if (unit.isMahoraga && this.mahoragaUnit === unit) {
+        this.mahoragaUnit = null;
+        this._refreshMood();
+      }
+      this.sound.playUnitDown();
+      this.scene.remove(unit.mesh);
+      this.onToast(`💀 ${unit.spec.name} が影へ還った！`);
+    }
+  }
+
+  _updateAutoCommander(dt) {
+    if (!this.autoPlay || this.status !== 'playing') return;
+    this.autoTimer -= dt;
+    if (this.autoTimer > 0) return;
+    this.autoTimer = 1.6;
+
+    const alive = this.enemies.filter((e) => !e.dead);
+    const dangerBoss = alive.find((e) => e.typeId === 'boss' && e.wpIndex >= 9);
+    if (dangerBoss && !this.mahoragaUnit && this.lives >= 2) {
+      this.setRallyWorldPoint(dangerBoss.mesh.position.x, dangerBoss.mesh.position.z);
+      this.summon('mahoraga', false);
+      return;
+    }
+
+    const counts = {};
+    for (const u of this.units) if (!u.dead) counts[u.typeId] = (counts[u.typeId] || 0) + 1;
+
+    // 単一路線沿いに合わせた自動部隊構築（路線沿いの前衛・水たまり・見晴らしの丘に無駄なく配置）
+    let pick = null;
+    let dest = null;
+    if ((counts.rabbit || 0) < 1 && this.energy >= SHIKIGAMI_MAP.rabbit.cost) {
+      pick = 'rabbit';
+      dest = { x: 4.4, z: -2.0 }; // 路線沿い：中央関所鳥居で足止め
+    } else if ((counts.toad || 0) === 0 && this.energy >= SHIKIGAMI_MAP.toad.cost) {
+      pick = 'toad';
+      dest = { x: 1.6, z: -1.4 }; // 路線脇：参道脇の雨溜まり（本殿から近く、参道の敵を即拘束！）
+    } else if ((counts.elephant || 0) === 0 && this.energy >= SHIKIGAMI_MAP.elephant.cost) {
+      pick = 'elephant';
+      dest = { x: 4.0, z: 5.0 }; // 路線カーブ内側：中央の苔むす段丘（高所から路線全体へ水流撃退！）
+    } else if ((counts.dog || 0) < 2 && this.energy >= SHIKIGAMI_MAP.dog.cost) {
+      pick = 'dog';
+      dest = { x: 9.6, z: 0.4 }; // 路線沿い：東の坂道で遊撃
+    } else if ((counts.ox || 0) === 0 && this.energy >= SHIKIGAMI_MAP.ox.cost) {
+      pick = 'ox';
+      dest = { x: 5.8, z: 12.4 }; // 路線沿い：南の直線参道で加速突進
+    } else if ((counts.serpent || 0) === 0 && this.energy >= SHIKIGAMI_MAP.serpent.cost) {
+      pick = 'serpent';
+      dest = { x: 11.6, z: 11.4 }; // 路線沿い：東鳥居カーブで強敵狙撃
+    } else if ((counts.deer || 0) === 0 && this.energy >= SHIKIGAMI_MAP.deer.cost) {
+      pick = 'deer';
+      dest = { x: 5.4, z: -1.2 }; // 路線沿い後方から前衛回復
+    } else if ((counts.toad || 0) < 2 && this.energy >= SHIKIGAMI_MAP.toad.cost) {
+      pick = 'toad';
+      dest = { x: 8.6, z: 8.2 }; // 路線脇：東の蓮水たまり
+    } else if ((counts.rabbit || 0) < 2 && this.energy >= SHIKIGAMI_MAP.rabbit.cost) {
+      pick = 'rabbit';
+      dest = { x: 12.4, z: 5.4 }; // 路線沿い：竹林の坂で増援足止め
+    } else if ((counts.elephant || 0) < 2 && this.energy >= SHIKIGAMI_MAP.elephant.cost) {
+      pick = 'elephant';
+      dest = { x: -2.2, z: -6.2 }; // 路線終盤を見下ろす北西の岩見の丘
+    }
+
+    if (pick && dest) {
+      this.setRallyWorldPoint(dest.x, dest.z);
+      this.summon(pick, false);
+    }
+  }
+
+  _moveUnitToward(unit, targetPos, stopDist, dt) {
+    const pos = unit.mesh.position;
+    const dx = targetPos.x - pos.x;
+    const dz = targetPos.z - pos.z;
+    const dist = Math.hypot(dx, dz);
+
+    const inWater = this.diorama.isWaterArea(pos.x, pos.z);
+    unit.inWater = inWater;
+
+    let speed = unit.spec.moveSpeed || 3.2;
+
+    // 蝦蟇：水辺では高速（4.4）、陸上では極端に鈍足（1.05）
+    if (unit.typeId === 'toad') {
+      speed = inWater ? (unit.spec.waterSpeed || 4.4) : unit.spec.moveSpeed;
+      unit.rippleTimer = (unit.rippleTimer || 0) - dt;
+      if (inWater && dist > stopDist && unit.rippleTimer <= 0) {
+        this.vfx.spawnWaterRipple(pos);
+        unit.rippleTimer = 0.52;
+      }
+    }
+
+    // 貫牛：直線移動で加速し、曲がると減速リセット
+    if (unit.spec.straightCharger) {
+      if (dist > stopDist) {
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        if (unit.prevMoveDir) {
+          const dot = dirX * unit.prevMoveDir.x + dirZ * unit.prevMoveDir.z;
+          if (dot > 0.86) {
+            unit.chargeMomentum = Math.min(1, (unit.chargeMomentum || 0) + dt * 0.55);
+          } else if (dot < 0.72) {
+            unit.chargeMomentum = (unit.chargeMomentum || 0) * 0.25;
+          }
+        }
+        unit.prevMoveDir = { x: dirX, z: dirZ };
+      } else {
+        unit.chargeMomentum = Math.max(0, (unit.chargeMomentum || 0) - dt * 0.45);
+      }
+      const maxSpd = unit.spec.maxChargeSpeed || 6.8;
+      speed = unit.spec.moveSpeed + (maxSpd - unit.spec.moveSpeed) * (unit.chargeMomentum || 0);
+    }
+
+    let vx = 0;
+    let vz = 0;
+    if (dist > stopDist) {
+      vx = (dx / dist) * speed;
+      vz = (dz / dist) * speed;
+    }
+
+    // Soft separation for ground units
+    for (const other of this.units) {
+      if (other === unit || other.dead || other.spec.flying !== unit.spec.flying) continue;
+      const sx = pos.x - other.mesh.position.x;
+      const sz = pos.z - other.mesh.position.z;
+      const sd = Math.hypot(sx, sz);
+      if (sd > 0.01 && sd < 1.15) {
+        const push = (1.15 - sd) * 2.0;
+        vx += (sx / sd) * push;
+        vz += (sz / sd) * push;
+      }
+    }
+
+    pos.x = Math.max(-21.5, Math.min(21.5, pos.x + vx * dt));
+    pos.z = Math.max(-21.5, Math.min(21.5, pos.z + vz * dt));
+
+    // Smoothly follow continuous sculpted Bonkei terrain elevation (hills, slopes, wooden bridge & water)
+    const hg = this.diorama.getHighGroundAt(pos.x, pos.z, 0.0);
+    const canStandHG = Boolean(hg && unit.spec.canUseHighGround);
+    unit.onHighGround = canStandHG;
+    const targetY = this.diorama.getGroundY(pos.x, pos.z) + (inWater ? -0.02 : 0.04);
+    pos.y += (targetY - pos.y) * Math.min(1, dt * 12.0);
+
+    if (dist > 0.05) {
+      unit.mesh.lookAt(targetPos.x, pos.y, targetPos.z);
+    }
+  }
+
+  _pickCombatTarget(unit, candidates) {
+    if (candidates.length === 0) return null;
+
+    if (unit.spec.preferElite) {
+      const eliteScore = (e) => {
+        const dist = Math.hypot(unit.mesh.position.x - e.mesh.position.x, unit.mesh.position.z - e.mesh.position.z);
+        let bonus = 0;
+        if (e.typeId === 'shaman') bonus = -9.5;
+        else if (e.typeId === 'boss') bonus = -8.0;
+        else if (e.typeId === 'armored') bonus = -6.0;
+        else if (e.typeId === 'ranged') bonus = -3.8;
+        else if (e.typeId === 'swarm') bonus = 5.0;
+        return dist + bonus - e.wpIndex * 0.9;
+      };
+      return candidates.slice().sort((a, b) => eliteScore(a) - eliteScore(b))[0];
+    }
+
+    return candidates
+      .slice()
+      .sort((a, b) => {
+        const da = Math.hypot(unit.mesh.position.x - a.mesh.position.x, unit.mesh.position.z - a.mesh.position.z) - a.wpIndex * 1.1;
+        const db = Math.hypot(unit.mesh.position.x - b.mesh.position.x, unit.mesh.position.z - b.mesh.position.z) - b.wpIndex * 1.1;
+        return da - db;
+      })[0];
+  }
+
+  update(dt) {
+    this.elapsed += dt;
+    this.diorama.update(dt, this.elapsed);
+    this.vfx.update(dt, this.elapsed);
+
+    if (this.status !== 'playing' || this.paused) return;
+
+    this.energy = Math.min(MAX_ENERGY, this.energy + ENERGY_REGEN * dt);
+    this._updateAutoCommander(dt);
+
+    // 敵スポーン管理
+    if (this.spawnQueue.length > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        const next = this.spawnQueue.shift();
+        this._spawnEnemy(next.type);
+        this.spawnTimer = next.delay;
+      }
+    } else if (this.enemies.length === 0) {
+      this.waveDelay -= dt;
+      if (this.waveDelay <= 0) {
+        if (this.waveIndex + 1 < WAVES.length) {
+          this.waveIndex += 1;
+          this.waveDelay = 2.6;
+          this._queueWave(this.waveIndex);
+        } else {
+          this.status = 'victory';
+          this.cw.setMood('normal');
+          this.onToast('🏆 全十ノ波の大軍を防衛完了！浮遊霊山を守り抜いた！');
+        }
+      }
+    }
+
+    const aliveEnemies = this.enemies.filter((e) => !e.dead);
+
+    // 式神更新
+    for (const u of this.units) {
+      if (u.dead) continue;
+      u.summonProgress = Math.min(1, u.summonProgress + dt * 2.8);
+      u.attackAnim = Math.max(0, u.attackAnim - dt * 2.1);
+      u.hitFlash = Math.max(0, u.hitFlash - dt * 4.5);
+      u.cooldown -= dt;
+
+      if (u.selectRing && u.selectRing.visible) {
+        u.selectRing.rotation.z += dt * 1.4;
+      }
+
+      if (u.isMahoraga) {
+        u.remaining -= dt;
+        // 移動命令中なら指定地点へ急行、到着後／通常時は最優先の強敵へ切り込む
+        const distToOrder = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
+        if (u.moveOrderActive && distToOrder > 1.2) {
+          this._moveUnitToward(u, u.assignedPos, 0.8, dt);
+        } else {
+          u.moveOrderActive = false;
+          const priorityTarget = aliveEnemies
+            .slice()
+            .sort((a, b) => {
+              const pa = (a.typeId === 'boss' ? -18 : a.typeId === 'armored' ? -7 : 0) - a.wpIndex * 1.4;
+              const pb = (b.typeId === 'boss' ? -18 : b.typeId === 'armored' ? -7 : 0) - b.wpIndex * 1.4;
+              return pa - pb;
+            })[0];
+          if (priorityTarget) {
+            const dist = Math.hypot(u.mesh.position.x - priorityTarget.mesh.position.x, u.mesh.position.z - priorityTarget.mesh.position.z);
+            this._moveUnitToward(u, priorityTarget.mesh.position, 1.65, dt);
+            if (dist <= u.spec.range + 0.45 && u.cooldown <= 0) {
+              u.cooldown = u.spec.cooldown;
+              u.attackAnim = 1.0;
+              const cleaveR = u.spec.cleaveRadius || 2.9;
+              this.vfx.spawnMahoragaCleave(u.mesh.position, cleaveR);
+              this.sound.playAttack('mahoraga');
+              for (const e of aliveEnemies) {
+                const ed = Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z);
+                if (!e.dead && ed <= cleaveR) {
+                  this._damageEnemy(e, u.spec.damage);
+                }
+              }
+            }
+          }
+        }
+        if (u.remaining <= 0 && !u.dead) {
+          u.dead = true;
+          this.selectedIds.delete(u.id);
+          this.scene.remove(u.mesh);
+          this.mahoragaUnit = null;
+          this._refreshMood();
+          this.onToast('☸️ 魔虚羅が10秒の顕現を終え、影へ帰還した');
+        }
+      } else if (u.typeId === 'nue') {
+        // 鵺：本殿から指定地点へ飛翔し、到着後は円状に旋回飛行＋低頻度ランダム雷撃！
+        const omega = (u.spec.moveSpeed || 4.8) / (u.orbitRadius || 3.3);
+        u.orbitAngle += omega * dt;
+        const goalX = u.orbitCenter.x + Math.cos(u.orbitAngle) * u.orbitRadius;
+        const goalZ = u.orbitCenter.z + Math.sin(u.orbitAngle) * u.orbitRadius;
+        const dx = goalX - u.mesh.position.x;
+        const dz = goalZ - u.mesh.position.z;
+        const distToOrbit = Math.hypot(dx, dz);
+
+        if (distToOrbit > 0.7) {
+          // 旋回軌道へ滑らかに飛んで合流
+          const flyStep = Math.min(distToOrbit, u.spec.moveSpeed * 1.55 * dt);
+          u.mesh.position.x += (dx / distToOrbit) * flyStep;
+          u.mesh.position.z += (dz / distToOrbit) * flyStep;
+          u.mesh.lookAt(goalX, 0.1, goalZ);
+        } else {
+          u.mesh.position.set(goalX, 0.1, goalZ);
+          u.mesh.lookAt(goalX - Math.sin(u.orbitAngle), 0.1, goalZ + Math.cos(u.orbitAngle));
+        }
+
+        if (u.cooldown <= 0 && aliveEnemies.length > 0) {
+          const inRange = aliveEnemies.filter(
+            (e) =>
+              !e.dead &&
+              Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= u.spec.range
+          );
+          if (inRange.length > 0) {
+            const picked = inRange[Math.floor(Math.random() * inRange.length)];
+            u.cooldown = u.spec.cooldown;
+            u.attackAnim = 1.0;
+            this.sound.playAttack('nue');
+            this._damageEnemy(picked, u.spec.damage);
+            this.vfx.spawnChainLightning([
+              u.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+              picked.mesh.position.clone().add(new THREE.Vector3(0, 0.72, 0)),
+            ]);
+          }
+        }
+      } else if (u.typeId === 'deer') {
+        // 円鹿：高台配置時は高台から広範囲回復、地上配置時は指定地点周辺で負傷味方を追従回復
+        const distToAssigned = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
+        if (u.moveOrderActive && distToAssigned > 0.65) {
+          this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+        } else {
+          u.moveOrderActive = false;
+          const effRange = u.onHighGround ? u.spec.range * HIGH_GROUND_RANGE_MULT : u.spec.range;
+          const wounded = this.units
+            .filter((ally) => !ally.dead && !ally.isMahoraga && ally.hp < ally.maxHp)
+            .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+
+          if (wounded.length > 0) {
+            if (!u.holdHighGround) {
+              const distW = Math.hypot(wounded[0].mesh.position.x - u.assignedPos.x, wounded[0].mesh.position.z - u.assignedPos.z);
+              if (distW <= 8.5) {
+                this._moveUnitToward(u, wounded[0].mesh.position, 2.4, dt);
+              } else {
+                this._moveUnitToward(u, u.assignedPos, 0.5, dt);
+              }
+            } else {
+              this._moveUnitToward(u, u.assignedPos, 0.35, dt);
+            }
+
+            const inHealRange = wounded.filter(
+              (ally) =>
+                Math.hypot(ally.mesh.position.x - u.mesh.position.x, ally.mesh.position.z - u.mesh.position.z) <= effRange
+            );
+            if (u.cooldown <= 0 && inHealRange.length > 0) {
+              u.cooldown = u.spec.cooldown;
+              u.attackAnim = 1.0;
+              this.vfx.spawnHealPulse(u.mesh.position, effRange * 0.78);
+              this.sound.playAttack('deer');
+              for (const ally of inHealRange) {
+                ally.hp = Math.min(ally.maxHp, ally.hp + u.spec.healAmount);
+              }
+            }
+          } else {
+            this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+          }
+        }
+      } else {
+        // 地上戦闘式神（玉犬・蝦蟇・脱兎・満象・大蛇・貫牛）
+        const distToAssigned = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
+        if (u.moveOrderActive && distToAssigned <= 0.75) {
+          u.moveOrderActive = false;
+        }
+
+        const effRange = u.onHighGround ? u.spec.range * HIGH_GROUND_RANGE_MULT : u.spec.range;
+        const effKB = u.onHighGround && u.spec.knockback ? u.spec.knockback * HIGH_GROUND_KB_MULT : u.spec.knockback || 0;
+
+        // 1) 高台への移動中または高台防衛中
+        if (u.holdHighGround) {
+          if (distToAssigned > 0.45) {
+            this._moveUnitToward(u, u.assignedPos, 0.35, dt);
+          } else {
+            // 高台上に到達：定点を維持し、射程内に入った敵へ上から撃ち下ろす！
+            u.onHighGround = true;
+            const inFireRange = aliveEnemies.filter(
+              (e) =>
+                !e.dead &&
+                Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= effRange
+            );
+            const target = this._pickCombatTarget(u, inFireRange);
+            if (target) {
+              u.mesh.lookAt(target.mesh.position.x, u.mesh.position.y, target.mesh.position.z);
+              u.targetDist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+              if (u.cooldown <= 0) {
+                this._executeUnitAttack(u, target, aliveEnemies, effKB);
+              }
+            } else {
+              u.restrainedTarget = null;
+            }
+          }
+        } else if (u.moveOrderActive) {
+          // 2) プレイヤー指定の地上地点へ行軍中
+          this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+          // 移動中でも目の前に敵が入ったら一撃入れる
+          const immediate = aliveEnemies.filter(
+            (e) =>
+              !e.dead &&
+              Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= effRange
+          );
+          if (immediate.length > 0 && u.cooldown <= 0) {
+            this._executeUnitAttack(u, this._pickCombatTarget(u, immediate), aliveEnemies, effKB);
+          }
+        } else {
+          // 3) 配置地点を守備（蝦蟇は水辺・水たまりから参道の敵を狙える半径を維持）
+          const guardLeash = u.typeId === 'ox' ? 11.5 : u.typeId === 'toad' ? 7.2 : 7.5;
+          const nearby = aliveEnemies.filter(
+            (e) =>
+              !e.dead &&
+              Math.hypot(e.mesh.position.x - u.assignedPos.x, e.mesh.position.z - u.assignedPos.z) <= guardLeash
+          );
+          const target = this._pickCombatTarget(u, nearby);
+          if (target) {
+            const dist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+            const desiredStop = effRange * (effRange <= 2.9 ? 0.68 : 0.85);
+            this._moveUnitToward(u, target.mesh.position, desiredStop, dt);
+            u.targetDist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+            u.restrainedTarget =
+              u.typeId === 'toad' && target.bindTimer > 0 && u.targetDist <= effRange + 0.6 ? target : null;
+            if (dist <= effRange + 0.35 && u.cooldown <= 0) {
+              this._executeUnitAttack(u, target, aliveEnemies, effKB);
+            }
+          } else {
+            u.restrainedTarget = null;
+            this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+          }
+        }
+      }
+
+      animateShikigami(u.mesh, dt, this.elapsed, {
+        attackAnim: u.attackAnim,
+        summonProgress: u.summonProgress,
+        hitFlash: u.hitFlash,
+        restraining: Boolean(u.restrainedTarget && !u.restrainedTarget.dead),
+        targetDist: u.targetDist,
+      });
+
+      if (u.hpBar && !u.dead) {
+        const ratio = Math.max(0.001, u.hp / u.maxHp);
+        u.hpBar.fill.scale.x = ratio;
+        u.hpBar.fill.position.x = -(1 - ratio) * u.hpBar.width * 0.5;
+        u.hpBar.group.lookAt(this.camera.position);
+      }
+    }
+
+    // 敵呪霊更新（高台安全判定・飛行安全判定・術霊回復・大軍行進）
+    const waypoints = this.diorama.pathWaypoints;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      e.attackAnim = Math.max(0, e.attackAnim - dt * 2.2);
+      e.hitFlash = Math.max(0, e.hitFlash - dt * 4.5);
+      e.cooldown -= dt;
+      e.bindTimer = Math.max(0, e.bindTimer - dt);
+      e.slowTimer = Math.max(0, e.slowTimer - dt);
+
+      if (e.typeId === 'shaman') {
+        e.healCooldown -= dt;
+        if (e.healCooldown <= 0) {
+          const healTargets = aliveEnemies.filter(
+            (ally) =>
+              !ally.dead &&
+              ally.hp < ally.maxHp &&
+              Math.hypot(ally.mesh.position.x - e.mesh.position.x, ally.mesh.position.z - e.mesh.position.z) <=
+                e.spec.healRadius
+          );
+          if (healTargets.length > 0) {
+            e.healCooldown = e.spec.healCooldown;
+            e.attackAnim = 0.9;
+            this.vfx.spawnEnemyHeal(e.mesh.position, e.spec.healRadius);
+            for (const ally of healTargets) {
+              ally.hp = Math.min(ally.maxHp, ally.hp + e.spec.healAmount);
+            }
+          }
+        }
+      }
+
+      let targetUnit = null;
+      if (!e.spec.ignoreUnits) {
+        const candidates = this.units.filter((u) => {
+          if (u.dead || u.spec.invulnerable) return false;
+          if (u.spec.flying && !e.spec.canHitFlying) return false;
+          if (u.onHighGround && !e.spec.canHitHighGround) return false; // 高台の式神は近接敵から安全！
+          return (
+            Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <=
+            e.spec.attackRange
+          );
+        });
+        if (candidates.length > 0) {
+          candidates.sort((a, b) => {
+            const pa = (a.spec.taunt ? -14 : 0) + (e.spec.preferFlying && a.spec.flying ? -26 : 0);
+            const pb = (b.spec.taunt ? -14 : 0) + (e.spec.preferFlying && b.spec.flying ? -26 : 0);
+            if (pa !== pb) return pa - pb;
+            return (
+              Math.hypot(a.mesh.position.x - e.mesh.position.x, a.mesh.position.z - e.mesh.position.z) -
+              Math.hypot(b.mesh.position.x - e.mesh.position.x, b.mesh.position.z - e.mesh.position.z)
+            );
+          });
+          targetUnit = candidates[0];
+        }
+      }
+
+      let moveMult = 1.0;
+      if (e.bindTimer > 0) {
+        moveMult = 0.0;
+      } else if (e.slowTimer > 0) {
+        moveMult = 0.42;
+      }
+
+      if (targetUnit) {
+        e.mesh.lookAt(targetUnit.mesh.position.x, e.mesh.position.y, targetUnit.mesh.position.z);
+        if (e.cooldown <= 0) {
+          e.cooldown = e.spec.attackCooldown;
+          e.attackAnim = 1.0;
+          if (e.typeId === 'ranged' || e.typeId === 'shaman') {
+            this.vfx.spawnCurseBolt(e.mesh.position, targetUnit.mesh.position);
+            this._damageUnit(targetUnit, e.spec.damage);
+          } else if (e.typeId === 'boss') {
+            this.vfx.addShake(0.18);
+            for (const u of this.units) {
+              if (
+                !u.dead &&
+                !u.spec.invulnerable &&
+                Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <=
+                  e.spec.aoeRadius
+              ) {
+                this._damageUnit(u, e.spec.damage);
+              }
+            }
+          } else {
+            this._damageUnit(targetUnit, e.spec.damage);
+          }
+        }
+        if (e.typeId === 'melee' || e.typeId === 'armored' || e.typeId === 'swarm' || e.typeId === 'boss') {
+          moveMult = 0.0;
+        }
+      }
+
+      if (moveMult > 0) {
+        const wp = waypoints[e.wpIndex];
+        if (wp) {
+          const dx = wp.x - e.mesh.position.x;
+          const dz = wp.z - e.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const step = e.spec.speed * moveMult * dt;
+          if (dist <= step) {
+            e.mesh.position.x = wp.x;
+            e.mesh.position.z = wp.z;
+            e.mesh.position.y = this.diorama.getGroundY(wp.x, wp.z) + 0.04;
+            e.wpIndex += 1;
+            if (e.wpIndex >= waypoints.length) {
+              e.dead = true;
+              this.scene.remove(e.mesh);
+              this.lives = Math.max(0, this.lives - 1);
+              this.sound.playBaseHit();
+              this.vfx.addShake(0.45);
+              this.onToast(`⚠️ 呪霊が本殿を突破！ 残りライフ: ${this.lives}`);
+              if (this.lives <= 0) {
+                this.status = 'defeat';
+              }
+            }
+          } else {
+            e.mesh.position.x += (dx / dist) * step;
+            e.mesh.position.z += (dz / dist) * step;
+            const gy = this.diorama.getGroundY(e.mesh.position.x, e.mesh.position.z) + 0.04;
+            e.mesh.position.y += (gy - e.mesh.position.y) * Math.min(1, dt * 14.0);
+            e.mesh.lookAt(wp.x, e.mesh.position.y, wp.z);
+          }
+        }
+      }
+
+      animateEnemy(e.mesh, dt, this.elapsed, {
+        attackAnim: e.attackAnim,
+        hitFlash: e.hitFlash,
+        moveSpeed: moveMult,
+      });
+
+      if (e.hpBar && !e.dead) {
+        const ratio = Math.max(0.001, e.hp / e.maxHp);
+        e.hpBar.fill.scale.x = ratio;
+        e.hpBar.fill.position.x = -(1 - ratio) * e.hpBar.width * 0.5;
+        e.hpBar.group.lookAt(this.camera.position);
+      }
+    }
+
+    this.units = this.units.filter((u) => !u.dead);
+    this.enemies = this.enemies.filter((e) => !e.dead);
+
+    this._emitUI();
+  }
+
+  _executeUnitAttack(u, target, aliveEnemies, effKB) {
+    u.cooldown = u.spec.cooldown;
+    u.attackAnim = 1.0;
+    this.sound.playAttack(u.typeId);
+
+    if (u.typeId === 'dog') {
+      this.vfx.spawnClawSlash(u.mesh.position, target.mesh.position);
+      this._damageEnemy(target, u.spec.damage);
+    } else if (u.typeId === 'toad') {
+      target.bindTimer = Math.max(target.bindTimer, u.spec.restrainTime);
+      target.slowTimer = 3.0;
+      u.restrainedTarget = target;
+      this.vfx.spawnToadBind(target.mesh.position);
+      this._damageEnemy(target, u.spec.damage);
+    } else if (u.typeId === 'rabbit') {
+      this.vfx.spawnRabbitTaunt(u.mesh.position);
+      this._damageEnemy(target, u.spec.damage);
+    } else if (u.typeId === 'serpent') {
+      target.bindTimer = Math.max(target.bindTimer, u.spec.restrainTime || 0.95);
+      this.vfx.spawnSerpentBite(u.mesh.position, target.mesh.position);
+      this._damageEnemy(target, u.spec.damage);
+    } else if (u.typeId === 'ox') {
+      const momentum = u.chargeMomentum || 0;
+      const mult = 1 + ((u.spec.maxChargeMult || 2.35) - 1) * momentum;
+      const dmg = Math.round(u.spec.damage * mult);
+      const kb = u.spec.knockback * (0.75 + 0.45 * momentum);
+      this.vfx.spawnOxCharge(u.mesh.position, target.mesh.position);
+      for (const e of aliveEnemies) {
+        const d = Math.hypot(e.mesh.position.x - target.mesh.position.x, e.mesh.position.z - target.mesh.position.z);
+        if (!e.dead && d <= u.spec.splashRadius) {
+          this._damageEnemy(e, dmg);
+          this._pushEnemyBack(e, kb);
+        }
+      }
+      u.chargeMomentum = 0;
+    } else if (u.typeId === 'elephant') {
+      this.vfx.spawnWaterJet(u.mesh.position, target.mesh.position);
+      for (const e of aliveEnemies) {
+        const d = Math.hypot(e.mesh.position.x - target.mesh.position.x, e.mesh.position.z - target.mesh.position.z);
+        if (!e.dead && d <= u.spec.splashRadius) {
+          this._damageEnemy(e, u.spec.damage);
+          this._pushEnemyBack(e, effKB || u.spec.knockback);
+        }
+      }
+    }
+  }
+
+  _emitUI() {
+    this.onUIUpdate(this.getSnapshot());
+  }
+
+  getSnapshot() {
+    const activeNormal = this.getActiveNormalCount();
+    const selected = this.getSelectedUnits();
+    let selectedSummary = '';
+    if (selected.length === 1) {
+      const s = selected[0];
+      const hgTag = s.onHighGround ? ' [高所+35%]' : s.spec.canUseHighGround ? '（丘・段丘で高所強化）' : s.typeId === 'nue' ? '（クリックで旋回中心移動）' : '';
+      selectedSummary = `選択中: ${s.spec.icon} ${s.spec.name}${hgTag} — 地面クリックで移動指示`;
+    } else if (selected.length > 1) {
+      selectedSummary = `選択中: ${selected.length}体の式神 — 地面クリックで一斉移動`;
+    }
+
+    return {
+      status: this.status,
+      paused: this.paused,
+      waveIndex: this.waveIndex,
+      waveTotal: WAVES.length,
+      waveName: WAVES[this.waveIndex]?.name || '最終波',
+      lives: this.lives,
+      energy: this.energy,
+      maxEnergy: MAX_ENERGY,
+      kills: this.kills,
+      autoPlay: this.autoPlay,
+      activeUnits: activeNormal,
+      rallyLabel: this.rallyLabel,
+      rallyInWater: this.diorama.isWaterArea(this.rallyPoint.x, this.rallyPoint.z),
+      rallyHighGround: this.diorama.isHighGround(this.rallyPoint.x, this.rallyPoint.z),
+      selectedCount: selected.length,
+      selectedSummary,
+      mahoragaRemaining: this.mahoragaUnit ? Math.max(0, this.mahoragaUnit.remaining) : 0,
+      mahoragaHp: this.mahoragaUnit ? Math.max(0, Math.round(this.mahoragaUnit.hp)) : 0,
+      unitsCount: this.units.length,
+      enemiesCount: this.enemies.length,
+    };
+  }
+}

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>影守 SHADOW WATCH — 浮遊霊山ジオラマ防衛 × 十種影法術</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- Top-Left: Ultra-Slim Single-Line Glass Status Bar -->
+  <header class="hud-bar-left">
+    <span class="brand-mark">影守</span>
+    <span class="sep"></span>
+    <span id="waveBadge" class="wave-chip">待機中 (1/10)</span>
+    <span class="sep"></span>
+    <span id="lifeHearts" class="hearts" title="本殿ライフ（敵突破か魔虚羅召喚で1消費）">♥ ♥ ♥</span>
+    <span class="sep"></span>
+    <span class="energy-chip" title="呪力（時間回復＋敵撃破で増加）">
+      <span class="energy-ico">⚡</span>
+      <strong id="energyVal">115</strong>
+      <span class="mini-bar"><span id="energyFill" class="mini-bar-fill"></span></span>
+    </span>
+    <span class="sep"></span>
+    <span class="meta-chip" title="展開中の式神数（上限なし・呪力で自由編成）">式 <strong id="unitsVal">0</strong></span>
+    <span class="meta-chip" title="祓除した呪霊数">祓 <strong id="killsVal">0</strong></span>
+  </header>
+
+  <!-- Top-Right: Compact Icon-Only Toolbar -->
+  <nav class="hud-bar-right" aria-label="コントロール">
+    <button id="btnPlayPause" class="tool-btn primary" type="button" title="開戦 / 一時停止 (Space)">▶</button>
+    <button id="btnCam" class="tool-btn" type="button" title="カメラ手印 ON/OFF">📷</button>
+    <button id="btnGuide" class="tool-btn" type="button" title="式神・手印・呪霊図鑑 (H)">📖</button>
+    <button id="btnShader" class="tool-btn" type="button" title="描画レイヤー比較 (R / 0で即RAW比較)">🎨</button>
+    <button id="btnAuto" class="tool-btn" type="button" title="オート指揮 ON/OFF">🤖</button>
+    <button id="btnMute" class="tool-btn" type="button" title="効果音 ON/OFF">🔊</button>
+    <button id="btnReset" class="tool-btn" type="button" title="最初からやり直す">🔄</button>
+  </nav>
+
+  <div id="selectBox" class="select-box hidden"></div>
+
+  <!-- Center-Top: Ready Start Pill & Mahoraga Active Timer -->
+  <div id="readyPill" class="ready-pill">
+    <button id="btnStartWave" class="start-btn" type="button">▶ 開戦 <kbd>Space</kbd></button>
+    <span class="ready-hint">1〜9で本殿召喚 · 選択→高台/水辺/参道へ移動 · WASD/右ドラッグで視点移動</span>
+  </div>
+
+  <div id="mahoragaBanner" class="mahoraga-banner hidden">
+    <div class="maho-head">
+      <span>☸️ 魔虚羅 降臨中</span>
+      <span id="mahoMeta">HP 620</span>
+      <strong id="mahoTimer">10.0s</strong>
+    </div>
+    <div class="maho-track"><div id="mahoFill" class="maho-fill"></div></div>
+  </div>
+
+  <!-- Floating Toasts (brief, non-blocking) -->
+  <div id="toastStack" class="toast-stack"></div>
+
+  <!-- Collapsible Shader Breakdown Drawer (Hidden by default, toggled via 🎨 / R) -->
+  <aside id="renderPanel" class="render-panel hidden">
+    <div class="panel-head">
+      <div class="panel-title">🎨 描画シェーダー比較</div>
+      <button id="btnClosePanel" class="mini-close" type="button" title="閉じる (R)">✕</button>
+    </div>
+    <div class="panel-body">
+      <div class="preset-row">
+        <button id="btnPresetRaw" class="preset-btn" type="button">RAW</button>
+        <button id="btnPresetLight" class="preset-btn" type="button">影のみ</button>
+        <button id="btnPresetFull" class="preset-btn active" type="button">FULL</button>
+      </div>
+      <div id="layerToggleList" class="layer-list"></div>
+      <div id="layerExplain" class="layer-explain">
+        キー <code>0</code> でRAW↔FULL即比較。各シェーダーパスのON/OFFを確認できます。
+      </div>
+    </div>
+  </aside>
+
+  <!-- Camera Hand-Sign PiP (Completely hidden when camera is OFF) -->
+  <section id="pipPanel" class="pip-panel hidden">
+    <div class="pip-wrap">
+      <video id="camVideo" autoplay playsinline muted class="hidden"></video>
+      <canvas id="handPip" width="188" height="120"></canvas>
+    </div>
+    <div class="pip-meta">
+      <div id="gestureStatus" class="gesture-status">手印を結ぶと召喚</div>
+      <div class="charge-track"><div id="chargeFill" class="charge-fill"></div></div>
+    </div>
+  </section>
+
+  <!-- Bottom-Center: Zone / Selection Indicator + Compact Icon-Only Shikigami Dock -->
+  <footer class="dock-wrap">
+    <div id="zonePill" class="zone-pill">📍 本殿前広場</div>
+    <div id="shikigamiDock" class="shikigami-dock" role="toolbar" aria-label="式神召喚"></div>
+  </footer>
+
+  <!-- Separate Codex Modal: Shikigami Roles / Hand Signs / Enemy Archetypes (📖 or H) -->
+  <div id="gestureGuideModal" class="guide-modal hidden">
+    <div class="guide-card">
+      <div class="guide-head">
+        <div class="guide-tabs">
+          <button id="tabShikigami" class="tab-btn active" type="button">🖐 式神＆手印図鑑 (9)</button>
+          <button id="tabEnemies" class="tab-btn" type="button">👹 呪霊図鑑 (7)</button>
+        </div>
+        <button id="btnCloseGuide" class="mini-close" type="button" title="閉じる (H / Esc)">✕</button>
+      </div>
+      <p id="guideSub" class="guide-sub">本殿から召喚（上限なし）→ クリック/ドラッグ枠で式神選択 → 高台・水辺・参道へ移動指示（Q全選択 / Tab切替 / WASD視点移動）</p>
+      <div id="guideGrid" class="guide-grid"></div>
+      <div id="enemyGrid" class="guide-grid hidden"></div>
+    </div>
+  </div>
+
+  <!-- Victory / Defeat Modal -->
+  <div id="endModal" class="end-modal hidden">
+    <div class="end-card">
+      <h2 id="endTitle">防衛完了</h2>
+      <p id="endDesc"></p>
+      <button id="btnEndRestart" class="start-btn" type="button">もう一度戦う</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

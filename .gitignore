@@ -1,0 +1,17 @@
+# Dependencies & Vite scratch build
+app/node_modules/
+app/dist/
+*.log
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local scratch / reference files (kept locally, not published)
+ai_studio_code*
+docs/superpowers/
+nano-banana-kit/
