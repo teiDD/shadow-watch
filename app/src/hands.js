@@ -289,6 +289,11 @@ export function extractHandFeatures(lm) {
     ramp(-fingerReachDir.y - Math.abs(fingerReachDir.x) * 0.35, 0.35, 0.8) *
     ramp(fingerReachLen, 0.45, 0.88)
   );
+  // Horizontal finger reach (MCP -> TIP extending sideways even when wrist sits lower than knuckles!)
+  const fingersHoriz = clamp01(
+    ramp(Math.abs(fingerReachDir.x) / (Math.abs(fingerReachDir.y) + 0.14), 0.52, 1.48) *
+    ramp(fingerReachLen, 0.42, 0.88)
+  );
 
   // Clenched fist score: all 4 tips tucked close to palm & low extension
   const avgTipToPalm =
@@ -320,7 +325,8 @@ export function extractHandFeatures(lm) {
 
   // Flat/downward elephant snout hand: fingers extended roughly horizontally or angled slightly down, NOT curled up
   const tipSlopeDown = ramp((tipsAvg.y - wrist.y) / palmSize, -0.35, 0.42);
-  const flatHorizontal = clamp01(horizontalness * 0.52 + ramp(fourAvg, 0.42, 0.82) * 0.32 + tipSlopeDown * 0.16);
+  const horizPose = Math.max(horizontalness, fingersHoriz);
+  const flatHorizontal = clamp01(horizPose * 0.54 + ramp(fourAvg, 0.42, 0.82) * 0.32 + tipSlopeDown * 0.14);
 
   return {
     lm,
@@ -336,6 +342,8 @@ export function extractHandFeatures(lm) {
     extCount,
     dir,
     horizontalness,
+    fingersHoriz,
+    fingerReachDir,
     diagonalUp,
     fingersAligned,
     verticalUp,
@@ -644,29 +652,50 @@ export function scoreTenShadows(rawHands, context = {}) {
     );
   }
 
-  // 7) MAX ELEPHANT (満象): Both hands layered horizontally facing SAME direction
-  //    (works both when slightly separated vertically so both hands stay visible AND when stacked tightly),
+  // 7) MAX ELEPHANT (満象): Both hands layered or slightly separated facing SAME direction with horizontal fingers/trunk,
   //    thumbs NOT raised straight up like Dog ears, and upper hand NOT cupped upward like Round Deer!
   let elephantPrePose = false;
   {
     const bestFlat = Math.max(a.flatHorizontal, b.flatHorizontal);
     const avgFlat = (a.flatHorizontal + b.flatHorizontal) * 0.5;
     const flatScore = avgFlat * 0.4 + bestFlat * 0.6;
-    const eleClose = ramp(2.75 - palmDist, 0.0, 1.45);
+    const eleClose = ramp(3.0 - palmDist, 0.0, 1.55);
     const thumbsNotStraightUp = clamp01(1 - ramp(Math.max(a.thumb.raisedUp, b.thumb.raisedUp), 0.48, 0.85));
-    const notAntlerCup = clamp01(1 - upperH.antlerCup * 0.78);
+    const fingerDirDot = dot2(a.fingerReachDir, b.fingerReachDir);
+    const sameFingerDir = ramp(fingerDirDot, 0.35, 0.86);
+    const bothFingersHoriz = clamp01(Math.min(a.fingersHoriz, b.fingersHoriz) * 0.6 + (a.fingersHoriz + b.fingersHoriz) * 0.2);
+    // Do not penalize antlerCup when the upper hand's fingers clearly extend horizontally forward (elephant trunk pose!)
+    const upperTrueCup = upperH.antlerCup * clamp01(1 - upperH.fingersHoriz * 0.82);
+    const notAntlerCup = clamp01(1 - upperTrueCup * 0.78);
+    const notDeer = clamp01(1 - scores.deer * 0.9);
     const notRabbit = clamp01(1 - scores.rabbit * 0.85);
-    const tipsNear = ramp(2.6 - midTipDist, 0.0, 1.35);
+    const tipsNear = ramp(2.8 - midTipDist, 0.0, 1.45);
     const notFists = ramp(Math.max(a.fourAvg, b.fourAvg), 0.34, 0.72) * ramp(1 - Math.min(a.fist, b.fist), 0.25, 0.65);
-    scores.elephant = clamp01(
+
+    const stackedElephant = clamp01(
       (eleClose * 0.22 + sameDirection * 0.24 + flatScore * 0.26 + thumbsNotStraightUp * 0.18 + tipsNear * 0.1) *
       1.15 *
       notFists *
       notAntlerCup *
+      notDeer *
       notRabbit *
       ramp(sameDirection, 0.25, 0.68) *
       ramp(thumbsNotStraightUp, 0.25, 0.62)
     );
+
+    // Slightly separated parallel-trunk Max Elephant (prevents 2-hand webcam occlusion while keeping clear horizontal snout!)
+    const separatedElephant = clamp01(
+      (eleClose * 0.20 + sameDirection * 0.22 + sameFingerDir * 0.18 + bothFingersHoriz * 0.24 + thumbsNotStraightUp * 0.16) *
+      1.12 *
+      notFists *
+      notDeer *
+      notRabbit *
+      ramp(sameDirection, 0.55, 0.85) *
+      ramp(bothFingersHoriz, 0.42, 0.78) *
+      ramp(thumbsNotStraightUp, 0.35, 0.75)
+    );
+
+    scores.elephant = Math.max(stackedElephant, separatedElephant);
     // Flag pre-pose so if upper hand disappears into occlusion on the next frame, 1-hand carry-over locks Elephant!
     elephantPrePose = scores.elephant >= 0.42 || (sameDirection > 0.65 && bestFlat > 0.55 && eleClose > 0.4 && thumbsNotStraightUp > 0.45 && notRabbit > 0.5);
   }

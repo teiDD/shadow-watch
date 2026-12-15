@@ -342,7 +342,10 @@ export class ShadowWatchGame {
       let fz = tz + Math.sin(angle) * spreadR;
 
       if (u.typeId === 'nue') {
-        // 鵺：指定地点へ円旋回の中心を移動！
+        // 鵺：指定地点へ円旋回の中心を移動！（手動配置フラグON）
+        u.manualOrbit = true;
+        u.autoRoadPatrol = false;
+        u.manualPositioned = true;
         u.orbitCenter.set(tx, 0.1, tz);
         if (u.orbitRing) {
           u.orbitRing.position.set(tx, groundY + 0.06, tz);
@@ -356,11 +359,15 @@ export class ShadowWatchGame {
         fz = Math.max(-20.5, Math.min(20.5, fz));
         u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
         u.holdHighGround = true;
+        u.autoRoadPatrol = false;
+        u.manualPositioned = true;
         u.moveOrderActive = true;
       } else {
         if (hg && !u.spec.canUseHighGround) rejectedHighGround = true;
         u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
         u.holdHighGround = false;
+        u.autoRoadPatrol = false;
+        u.manualPositioned = true;
         u.moveOrderActive = true;
       }
     });
@@ -521,7 +528,11 @@ export class ShadowWatchGame {
       targetDist: 2.4,
       assignedPos: assigned,
       holdHighGround: holdHG,
-      moveOrderActive: true,
+      autoRoadPatrol: !holdHG,
+      manualPositioned: false,
+      manualOrbit: false,
+      roadWpIndex: Math.max(0, this.diorama.pathWaypoints.length - 1),
+      moveOrderActive: holdHG,
       onHighGround: false,
       orbitCenter,
       orbitRadius,
@@ -546,13 +557,13 @@ export class ShadowWatchGame {
     this.sound.playSummon(false);
 
     if (typeId === 'elephant') {
-      this.onToast('🐘 満象が本殿より出撃！見晴らしの丘・段丘へ送ると標高差で射程＆撃退強化');
+      this.onToast('🐘 満象が参道沿いに自動出撃！（クリックで丘の上などへ個別配置も可）');
     } else if (typeId === 'toad') {
-      this.onToast('🐸 蝦蟇が本殿より出撃！遣水の渓流・小さな水たまりで俊敏に活動します');
+      this.onToast('🐸 蝦蟇が参道沿いに自動出撃！（クリックで水たまり・渓流へ個別配置も可）');
     } else if (typeId === 'nue') {
-      this.onToast('🦉 鵺が本殿より飛翔！任意の地点クリックで旋回中心を変更できます');
+      this.onToast('🦉 鵺が自動飛翔！（クリックで旋回中心を手動固定できます）');
     } else {
-      this.onToast(`${spec.icon} ${spec.name} が本殿より出撃！（クリックで移動指示）`);
+      this.onToast(`${spec.icon} ${spec.name} が参道沿いに自動出撃！（クリックで位置調整も可）`);
     }
     this._emitUI();
     return true;
@@ -863,6 +874,10 @@ export class ShadowWatchGame {
     }
 
     const aliveEnemies = this.enemies.filter((e) => !e.dead);
+    const roadWps = this.diorama.pathWaypoints;
+    const leadEnemy = aliveEnemies.length > 0
+      ? aliveEnemies.slice().sort((a, b) => b.wpIndex - a.wpIndex)[0]
+      : null;
 
     // 式神更新
     for (const u of this.units) {
@@ -918,7 +933,19 @@ export class ShadowWatchGame {
           this.onToast('☸️ 魔虚羅が10秒の顕現を終え、影へ帰還した');
         }
       } else if (u.typeId === 'nue') {
-        // 鵺：本殿から指定地点へ飛翔し、到着後は円状に旋回飛行＋低頻度ランダム雷撃！
+        // 鵺：手動指定前は先頭呪霊の参道付近を自動追尾旋回、手動指定後は指定地点を中心に円旋回！
+        if (!u.manualOrbit && leadEnemy) {
+          const lerpSpd = Math.min(1, dt * 1.4);
+          u.orbitCenter.x += (leadEnemy.mesh.position.x - u.orbitCenter.x) * lerpSpd;
+          u.orbitCenter.z += (leadEnemy.mesh.position.z - u.orbitCenter.z) * lerpSpd;
+          if (u.orbitRing) {
+            u.orbitRing.position.set(
+              u.orbitCenter.x,
+              this.diorama.getGroundY(u.orbitCenter.x, u.orbitCenter.z) + 0.06,
+              u.orbitCenter.z
+            );
+          }
+        }
         const omega = (u.spec.moveSpeed || 4.8) / (u.orbitRadius || 3.3);
         u.orbitAngle += omega * dt;
         const goalX = u.orbitCenter.x + Math.cos(u.orbitAngle) * u.orbitRadius;
@@ -957,7 +984,7 @@ export class ShadowWatchGame {
           }
         }
       } else if (u.typeId === 'deer') {
-        // 円鹿：高台配置時は高台から広範囲回復、地上配置時は指定地点周辺で負傷味方を追従回復
+        // 円鹿：デフォルトは参道沿いに味方へ自動随伴回復、手動指定時は高台／指定地点で待機回復
         const distToAssigned = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
         if (u.moveOrderActive && distToAssigned > 0.65) {
           this._moveUnitToward(u, u.assignedPos, 0.45, dt);
@@ -971,7 +998,7 @@ export class ShadowWatchGame {
           if (wounded.length > 0) {
             if (!u.holdHighGround) {
               const distW = Math.hypot(wounded[0].mesh.position.x - u.assignedPos.x, wounded[0].mesh.position.z - u.assignedPos.z);
-              if (distW <= 8.5) {
+              if (u.autoRoadPatrol || distW <= 8.5) {
                 this._moveUnitToward(u, wounded[0].mesh.position, 2.4, dt);
               } else {
                 this._moveUnitToward(u, u.assignedPos, 0.5, dt);
@@ -993,6 +1020,14 @@ export class ShadowWatchGame {
                 ally.hp = Math.min(ally.maxHp, ally.hp + u.spec.healAmount);
               }
             }
+          } else if (u.autoRoadPatrol && !u.manualPositioned) {
+            // 負傷味方がいなければ前線寄りの中盤参道（wp 6）まで道沿いに自動随伴
+            const goalWp = leadEnemy ? Math.min(roadWps.length - 1, leadEnemy.wpIndex + 1) : 6;
+            const curWp = roadWps[Math.max(0, Math.min(roadWps.length - 1, u.roadWpIndex))];
+            if (Math.hypot(curWp.x - u.mesh.position.x, curWp.z - u.mesh.position.z) < 1.35 && u.roadWpIndex !== goalWp) {
+              u.roadWpIndex += u.roadWpIndex > goalWp ? -1 : 1;
+            }
+            this._moveUnitToward(u, roadWps[u.roadWpIndex], 0.65, dt);
           } else {
             this._moveUnitToward(u, u.assignedPos, 0.45, dt);
           }
@@ -1007,7 +1042,7 @@ export class ShadowWatchGame {
         const effRange = u.onHighGround ? u.spec.range * HIGH_GROUND_RANGE_MULT : u.spec.range;
         const effKB = u.onHighGround && u.spec.knockback ? u.spec.knockback * HIGH_GROUND_KB_MULT : u.spec.knockback || 0;
 
-        // 1) 高台への移動中または高台防衛中
+        // 1) 高台への移動中または高台防衛中（手動配置）
         if (u.holdHighGround) {
           if (distToAssigned > 0.45) {
             this._moveUnitToward(u, u.assignedPos, 0.35, dt);
@@ -1030,10 +1065,39 @@ export class ShadowWatchGame {
               u.restrainedTarget = null;
             }
           }
+        } else if (u.autoRoadPatrol && !u.manualPositioned) {
+          // 2) デフォルト挙動：本殿から参道沿いに自動行軍し、敵と遭遇したら自動迎撃！
+          const engageR = Math.max(effRange + 3.6, u.typeId === 'ox' ? 10.5 : 8.2);
+          const nearby = aliveEnemies.filter(
+            (e) =>
+              !e.dead &&
+              Math.hypot(e.mesh.position.x - u.mesh.position.x, e.mesh.position.z - u.mesh.position.z) <= engageR
+          );
+          const target = this._pickCombatTarget(u, nearby);
+          if (target) {
+            const dist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+            const desiredStop = effRange * (effRange <= 2.9 ? 0.68 : 0.85);
+            this._moveUnitToward(u, target.mesh.position, desiredStop, dt);
+            u.targetDist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+            u.restrainedTarget =
+              u.typeId === 'toad' && target.bindTimer > 0 && u.targetDist <= effRange + 0.6 ? target : null;
+            if (dist <= effRange + 0.35 && u.cooldown <= 0) {
+              this._executeUnitAttack(u, target, aliveEnemies, effKB);
+            }
+          } else {
+            u.restrainedTarget = null;
+            // 参道ウェイポイントに沿って敵のいる区間へ（抜けた敵がいれば本殿側へ戻って）自動行軍
+            const goalWp = leadEnemy ? Math.max(0, Math.min(roadWps.length - 1, leadEnemy.wpIndex - 1)) : 3;
+            const curIdx = Math.max(0, Math.min(roadWps.length - 1, u.roadWpIndex));
+            const wp = roadWps[curIdx];
+            if (Math.hypot(wp.x - u.mesh.position.x, wp.z - u.mesh.position.z) < 1.35 && curIdx !== goalWp) {
+              u.roadWpIndex = curIdx + (curIdx > goalWp ? -1 : 1);
+            }
+            this._moveUnitToward(u, roadWps[u.roadWpIndex], 0.55, dt);
+          }
         } else if (u.moveOrderActive) {
-          // 2) プレイヤー指定の地上地点へ行軍中
+          // 3) プレイヤー手動指定の地上地点へ行軍中
           this._moveUnitToward(u, u.assignedPos, 0.45, dt);
-          // 移動中でも目の前に敵が入ったら一撃入れる
           const immediate = aliveEnemies.filter(
             (e) =>
               !e.dead &&
@@ -1043,7 +1107,7 @@ export class ShadowWatchGame {
             this._executeUnitAttack(u, this._pickCombatTarget(u, immediate), aliveEnemies, effKB);
           }
         } else {
-          // 3) 配置地点を守備（蝦蟇は水辺・水たまりから参道の敵を狙える半径を維持）
+          // 4) 手動配置地点を守備（蝦蟇は水辺・水たまりから参道の敵を狙える半径を維持）
           const guardLeash = u.typeId === 'ox' ? 11.5 : u.typeId === 'toad' ? 7.2 : 7.5;
           const nearby = aliveEnemies.filter(
             (e) =>

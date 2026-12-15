@@ -311,5 +311,33 @@ function check(name, ok, detail = '') {
   );
 }
 
+// 10. Default auto-march along the S-curve road after summon, with manual repositioning override
+{
+  const g = makeGame();
+  g.startBattle();
+  g.spawnQueue = [];
+  g.energy = 200;
+  g._spawnEnemy('melee');
+  const enemy = g.enemies[0];
+  const eHp0 = enemy.hp;
+
+  // Summon Divine Dog with NO manual move command -> must auto-march down the road & engage enemy!
+  g.summon('dog');
+  const dog = g.units[0];
+  for (let i = 0; i < 200; i++) g.update(0.05); // 10s auto-road march & intercept
+  const autoMarched = dog.autoRoadPatrol === true && dog.roadWpIndex < 8;
+  const engaged = enemy.hp < eHp0 || enemy.dead;
+
+  // Manual command overrides auto-patrol and holds player-chosen position
+  g.selectUnit(dog);
+  g.commandSelectedUnits(1.6, -1.4);
+  const manualSwitched = dog.autoRoadPatrol === false && dog.manualPositioned === true;
+  check(
+    '10. Summoned shikigami auto-march along S-curve road & fight (manual command overrides cleanly)',
+    autoMarched && engaged && manualSwitched,
+    `wpIdx=${dog.roadWpIndex}, enemyDmg=${eHp0 - enemy.hp}, manualSwitched=${manualSwitched}`
+  );
+}
+
 console.log(`\nTactics Summary: ${passed}/${passed + failed} passed`);
 if (failed > 0) process.exit(1);
