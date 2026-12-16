@@ -43,11 +43,11 @@
   <!-- Center-Top: Ready Start Pill, Next-Wave Early Bonus Bar, Mahoraga Targeting & Active Timer -->
   <div id="readyPill" class="ready-pill">
     <button id="btnStartWave" class="start-btn" type="button">▶ 開戦 <kbd>Space</kbd></button>
-    <span class="ready-hint">3つの小社(各3体)・蓮の水たまり(🐸蝦蟇専用)・大鳥居の上(🦉鵺専用)に合計9体まで編成（編成中は時間停止） · 魔虚羅のみ降臨先選択＆自由移動</span>
+    <span class="ready-hint">3小社(各3体)・蓮の水たまり(🐸蝦蟇)・大鳥居上(🦉鵺)に計9体編成 · クリック／ドラッグ枠で式神選択＆神社周辺(5.4m)移動調整 · 魔虚羅のみ全域自由移動</span>
   </div>
 
   <div id="mahoragaTargetBanner" class="maho-target-banner hidden">
-    <span>☸️ <strong>魔虚羅・降臨地点を選択</strong>（⏸ 時間停止中 — マップの好きな場所をクリック）</span>
+    <span>☸️ <strong>魔虚羅・降臨地点を選択</strong> — マップの好きな場所をクリックして降臨</span>
     <button id="btnCancelMahoTarget" class="maho-cancel-btn" type="button">キャンセル <kbd>Esc</kbd></button>
   </div>
 
@@ -104,11 +104,11 @@
     <div id="spotFormationTray" class="spot-tray hidden">
       <div class="spot-tray-head">
         <div class="spot-tray-title">
-          <span class="freeze-badge">⏸ 時間停止中</span>
-          <strong id="spotTrayName">壱・水辺の関</strong>
+          <span class="freeze-badge">⛩️ 陣編成</span>
+          <strong id="spotTrayName">壱・水神の小社</strong>
           <span id="spotTrayHint" class="spot-tray-hint">遣水・木橋前</span>
         </div>
-        <button id="btnCloseSpotTray" class="spot-done-btn" type="button">▶ 編成完了・再開 <kbd>Space</kbd></button>
+        <button id="btnCloseSpotTray" class="spot-done-btn" type="button">✕ 閉じる <kbd>Esc</kbd></button>
       </div>
       <div id="spotSlotList" class="spot-slot-list"></div>
     </div>
@@ -129,7 +129,7 @@
         </div>
         <button id="btnCloseGuide" class="mini-close" type="button" title="閉じる (H / Esc)">✕</button>
       </div>
-      <p id="guideSub" class="guide-sub">3つの陣（各3体まで）をクリックして時間停止中にゆっくり組み合わせ編成（カメラ手印／1〜8召喚） · 魔虚羅(9)のみ降臨地点選択＆自由移動</p>
+      <p id="guideSub" class="guide-sub">3小社(各3体)・蓮の水たまり(🐸蝦蟇)・大鳥居上(🦉鵺)に最大9体編成 · 左クリック／ドラッグ枠で式神選択 → 神社周辺(5.4m)へ位置調整 · 魔虚羅(9)のみ全域自由移動</p>
       <div id="guideGrid" class="guide-grid"></div>
       <div id="enemyGrid" class="guide-grid hidden"></div>
     </div>

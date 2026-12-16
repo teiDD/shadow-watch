@@ -152,10 +152,7 @@ const game = new ShadowWatchGame({
   onToast: pushToast,
   onUIUpdate(snap) {
     if (snap.mahoragaTargeting) {
-      waveBadge.textContent = '☸️ 魔虚羅・降臨先選択中 (時間停止)';
-    } else if (snap.activeSpotId) {
-      const act = (snap.spots || []).find((s) => s.id === snap.activeSpotId);
-      waveBadge.textContent = `⏸ 編成中 · ${act ? `${act.label}・${act.name}` : ''} (時間停止)`;
+      waveBadge.textContent = '☸️ 魔虚羅・降臨先を選択中';
     } else if (snap.status === 'ready') {
       waveBadge.textContent = `第1段階 待機中 (全${snap.stageTotal}段階)`;
     } else if (snap.paused) {
@@ -234,10 +231,7 @@ const game = new ShadowWatchGame({
     if (activeSpot) {
       spotTrayName.textContent = `${activeSpot.label}・${activeSpot.name}（${activeSpot.filled}/${activeSpot.max}）`;
       spotTrayHint.textContent = activeSpot.shortHint;
-      btnCloseSpotTray.innerHTML =
-        snap.status === 'ready'
-          ? '▶ 編成完了・開戦 <kbd>Space</kbd>'
-          : '▶ 編成完了・再開 <kbd>Space</kbd>';
+      btnCloseSpotTray.innerHTML = '✕ 閉じる <kbd>Esc</kbd>';
       spotSlotList.classList.toggle('single', activeSpot.max === 1);
       spotSlotList.innerHTML = '';
       activeSpot.slots.forEach((slot, sIdx) => {
@@ -360,7 +354,6 @@ btnStartWave.addEventListener('click', () => game.startBattle());
 btnNextWave.addEventListener('click', () => game.callNextWaveEarly());
 btnCloseSpotTray.addEventListener('click', () => {
   game.closeSpotFormation();
-  if (game.status === 'ready') game.startBattle();
 });
 btnCancelMahoTarget.addEventListener('click', () => game.cancelMahoragaDrop());
 
@@ -609,7 +602,17 @@ window.addEventListener('pointermove', (e) => {
   const dist = Math.hypot(e.clientX - ptrStartX, e.clientY - ptrStartY);
   if (dist > 7) ptrDragged = true;
 
-  if (ptrMode === 'pan' && ptrDragged) {
+  if (ptrMode === 'left' && ptrDragged && !game.mahoragaTargeting) {
+    const minX = Math.min(ptrStartX, e.clientX);
+    const minY = Math.min(ptrStartY, e.clientY);
+    const w = Math.abs(e.clientX - ptrStartX);
+    const h = Math.abs(e.clientY - ptrStartY);
+    selectBox.classList.remove('hidden');
+    selectBox.style.left = `${minX}px`;
+    selectBox.style.top = `${minY}px`;
+    selectBox.style.width = `${w}px`;
+    selectBox.style.height = `${h}px`;
+  } else if (ptrMode === 'pan' && ptrDragged) {
     const dx = e.clientX - ptrLastX;
     const dy = e.clientY - ptrLastY;
     panCameraByScreenDelta(dx, dy);
@@ -628,7 +631,12 @@ window.addEventListener('pointerup', (e) => {
   const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-  if (mode === 'left' && !ptrDragged) {
+  if (mode === 'left') {
+    if (ptrDragged && !game.mahoragaTargeting) {
+      // 左ドラッグ範囲選択（マーキーボックス）で式神をまとめて選択！
+      game.selectUnitsInScreenRect(ptrStartX, ptrStartY, e.clientX, e.clientY, rect, ptrShift);
+      return;
+    }
     if (!game.mahoragaTargeting) {
       // 1) まずクリック位置の式神を判定（式神をクリックすると選択＆所属神社の移動可能範囲円を表示！）
       const pickedUnit = game.pickUnitByScreen(e.clientX, e.clientY, rect);
@@ -636,7 +644,7 @@ window.addEventListener('pointerup', (e) => {
         game.selectUnit(pickedUnit, ptrShift);
         return;
       }
-      // 2) 神社式神を選択中でない場合のみ、大鳥居の上など3Dスポット直接クリックを優先
+      // 2) 式神を選択中でない場合のみ、大鳥居の上など3Dスポット直接クリックを優先
       if (game.selectedIds.size === 0) {
         const pickedSpot = game.pickSpotByScreen(e.clientX, e.clientY, rect);
         if (pickedSpot) {
@@ -794,8 +802,7 @@ function loop() {
       gestureStatus.textContent = `認識：${spec?.icon ?? ''} ${spec?.name ?? res.sign} ${pct}%`;
     } else {
       const hTxt = res.handCount >= 2 ? '両手検出中' : res.handCount === 1 ? '片手検出' : '手未検出';
-      const freezeNote = game.activeSpotId ? '⏸ 時間停止中' : '手印で召喚';
-      gestureStatus.textContent = `${hTxt} — ${freezeNote}`;
+      gestureStatus.textContent = `${hTxt} — 手印で召喚`;
     }
     if (res.scores && !gestureGuideModal.classList.contains('hidden')) {
       for (const [id, m] of Object.entries(guideMeterMap)) {

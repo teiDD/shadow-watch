@@ -75,21 +75,19 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 2. 3 Spots × max 3 slots per spot (4th in same spot blocked, 100% refund swap while paused, 3 spots = 9 total)
+// 2. 3 Spots × max 3 slots per spot (NO time-freeze on open, 4th blocked, pre-battle 100% refund, independent Spot 2)
 {
   const g = makeGame();
   g.unlockAllShikigami();
-  g.startBattle();
-  g.spawnQueue = [];
   g.openSpotFormation('spot_1');
-  const frozenOnOpen = g.isTimeFrozen() === true;
+  const notFrozenOnOpen = g.isTimeFrozen() === false;
   g.energy = 180;
   const ok1 = g.summon('rabbit', true, 'spot_1');
   const ok2 = g.summon('dog', true, 'spot_1');
   const ok3 = g.summon('toad', true, 'spot_1');
   const blocked4thInSpot1 = g.summon('dog', true, 'spot_1') === false; // Max 3 per spot!
   const energyBeforeRemove = g.energy;
-  // Removing a unit freshly placed during this freeze gives 100% refund & frees the slot
+  // Removing a unit placed before battle starts gives 100% refund & frees the slot
   const removed = g.removeFromSpot('spot_1', 2); // Toad (cost 45)
   const refundedFull = g.energy === energyBeforeRemove + 45;
   const okReplace = g.summon('dog', true, 'spot_1');
@@ -99,8 +97,8 @@ function check(name, ok, detail = '') {
   const okSpot2 = g.summon('elephant', true, 'spot_2');
   g.closeSpotFormation();
   check(
-    '2. 3 Spots × 3-unit cap (blocks 4th in same spot, 100% swap refund while frozen, independent Spot 2)',
-    frozenOnOpen && ok1 && ok2 && ok3 && blocked4thInSpot1 && removed && refundedFull && okReplace && okSpot2 && g.getActiveNormalCount() === 4 && !g.isTimeFrozen(),
+    '2. 3 Spots × 3-unit cap (live non-frozen open, blocks 4th in same spot, pre-battle 100% refund, Spot 2 ok)',
+    notFrozenOnOpen && ok1 && ok2 && ok3 && blocked4thInSpot1 && removed && refundedFull && okReplace && okSpot2 && g.getActiveNormalCount() === 4,
     `spot1=${g.getSpot('spot_1').slots.filter(Boolean).length}/3, spot2=${g.getSpot('spot_2').slots.filter(Boolean).length}/3, refundedFull=${refundedFull}`
   );
 }
@@ -258,8 +256,8 @@ function check(name, ok, detail = '') {
   boss.wpIndex = 11;
   const bossMax = boss.maxHp;
 
-  // Step A: Trigger Mahoraga -> enters drop-point selection & freezes battle time!
-  const enteredTarget = g.summon('mahoraga') && g.mahoragaTargeting === true && g.isTimeFrozen() === true;
+  // Step A: Trigger Mahoraga -> enters drop-point selection (real-time, NO time freeze!)
+  const enteredTarget = g.summon('mahoraga') && g.mahoragaTargeting === true && g.isTimeFrozen() === false;
   // Step B: Click chosen drop location right beside Boss (5.6, -5.6) -> drops directly there & resumes!
   const dropped = g.confirmMahoragaDrop(5.6, -5.6);
   const maho = g.mahoragaUnit;
@@ -336,7 +334,7 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 10. Spot Formation Mode freezes battle time, allows shrine-bounded adjustment (clamps at 5.4m), & resumes cleanly
+// 10. Real-time summoning (NO time freeze), drag-box marquee selection, & shrine-bounded movement (clamps at 5.4m)
 {
   const g = makeGame();
   g.startBattle();
@@ -345,33 +343,31 @@ function check(name, ok, detail = '') {
   const enemy = g.enemies[0];
   const ex0 = enemy.mesh.position.x;
   const ez0 = enemy.mesh.position.z;
-  const eEnergy0 = g.energy;
 
-  // Open Spot 1 -> battle time MUST freeze completely while allowing calm summoning!
+  // Open Spot 1 -> battle time continues running live (NO time freeze!)
   g.openSpotFormation('spot_1');
-  for (let i = 0; i < 80; i++) g.update(0.05); // 4 seconds passed in real time
-  const enemyFrozen = enemy.mesh.position.x === ex0 && enemy.mesh.position.z === ez0;
-  const energyFrozen = g.energy === eEnergy0;
-  const summonedWhileFrozen = g.summon('dog', true, 'spot_1');
-
-  // Shrine unit CAN be adjusted inside Spot 1's 5.4m radius, and far clicks clamp cleanly to the 5.4m perimeter!
-  const dog = g.units[0];
-  const sp1 = g.getSpot('spot_1');
-  g.selectUnit(dog);
-  const movedInside = g.commandSelectedUnits(sp1.x + 2.5, sp1.z + 1.5);
-  const insideDist = Math.hypot(dog.assignedPos.x - (sp1.x + 2.5), dog.assignedPos.z - (sp1.z + 1.5));
-  const clampedFar = g.commandSelectedUnits(15.0, -15.0);
-  const distFromShrine = Math.hypot(dog.assignedPos.x - sp1.x, dog.assignedPos.z - sp1.z);
-  const boundedOk = movedInside && insideDist < 0.05 && clampedFar && Math.abs(distFromShrine - sp1.moveRadius) < 0.08;
-
-  // Closing Spot Formation resumes battle time -> enemy immediately moves again!
-  g.closeSpotFormation();
   for (let i = 0; i < 20; i++) g.update(0.05);
-  const enemyResumed = Math.hypot(enemy.mesh.position.x - ex0, enemy.mesh.position.z - ez0) > 0.5;
+  const timeKeptRunning = Math.hypot(enemy.mesh.position.x - ex0, enemy.mesh.position.z - ez0) > 0.5;
+  g.energy = 100;
+  g.summon('dog', true, 'spot_1');
+  g.summon('dog', true, 'spot_1');
+
+  // Drag-box selection across whole viewport selects BOTH dogs!
+  const rect = { left: 0, top: 0, width: 1280, height: 800 };
+  const selectedByBox = g.selectUnitsInScreenRect(0, 0, 1280, 800, rect, false);
+
+  // Command both selected dogs to a far point -> both move cleanly and clamp at Spot 1's 5.4m perimeter!
+  const sp1 = g.getSpot('spot_1');
+  const clampedFar = g.commandSelectedUnits(15.0, -15.0);
+  const allWithinBounds = g.units.every(
+    (u) => Math.hypot(u.assignedPos.x - sp1.x, u.assignedPos.z - sp1.z) <= sp1.moveRadius + 0.08
+  );
+  const d0 = Math.hypot(g.units[0].assignedPos.x - sp1.x, g.units[0].assignedPos.z - sp1.z);
+
   check(
-    '10. Spot Formation freezes time, allows shrine-bounded adjustment (clamps at 5.4m), & resumes cleanly',
-    enemyFrozen && energyFrozen && summonedWhileFrozen && boundedOk && enemyResumed,
-    `enemyFrozen=${enemyFrozen}, boundedOk=${boundedOk} (clampedR=${distFromShrine.toFixed(2)}/${sp1.moveRadius}), resumed=${enemyResumed}`
+    '10. Real-time Spot open (no freeze), drag-box multi-unit selection, & shrine-bounded movement (<=5.4m)',
+    timeKeptRunning && selectedByBox === 2 && clampedFar && allWithinBounds,
+    `timeLive=${timeKeptRunning}, boxSelected=${selectedByBox}, clampedR=${d0.toFixed(2)}/${sp1.moveRadius}`
   );
 }
 

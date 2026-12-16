@@ -142,14 +142,15 @@ export class ShadowWatchGame {
 
     this.onToast(
       unlockAll
-        ? '🔓 全9式神解放 — 3つの小社・水たまり(蝦蟇専用)・大鳥居上(鵺専用)に最大9体編成！（編成中は時間停止）'
-        : '⛩️ 3小社・水たまり(蝦蟇専用)・大鳥居上(鵺専用)をクリックして編成（全体上限9体・編成中は時間停止）'
+        ? '🔓 全9式神解放 — 3小社・水たまり(蝦蟇)・大鳥居上(鵺)に最大9体編成！左ドラッグ枠で式神選択＆位置調整'
+        : '⛩️ 3小社・水たまり(蝦蟇)・大鳥居上(鵺)で編成！式神はクリック／ドラッグ枠選択で神社周辺を移動調整可'
     );
     this._emitUI();
   }
 
   isTimeFrozen() {
-    return Boolean(this.activeSpotId || this.mahoragaTargeting);
+    // 召喚・スポット編成時も戦闘時間は止めずリアルタイム進行（手動一時停止はSpace/⏸）
+    return false;
   }
 
   getSpot(spotId) {
@@ -185,7 +186,7 @@ export class ShadowWatchGame {
     const ruleTxt = sp.allowedIds
       ? `${sp.allowedIds.map((id) => SHIKIGAMI_MAP[id]?.name || id).join('・')}専用（1枠）`
       : `最大${sp.max}体配置`;
-    this.onToast(`⏸ 【${sp.label}・${sp.name}】編成中（時間停止）— ${ruleTxt}`);
+    this.onToast(`⛩️ 【${sp.label}・${sp.name}】を選択 — ${ruleTxt}`);
     this._emitUI();
     return true;
   }
@@ -249,7 +250,7 @@ export class ShadowWatchGame {
     const initHover = this.mahoragaHoverPos || new THREE.Vector3(4.0, this.diorama.getGroundY(4.0, 5.0), 5.0);
     this.mahoragaHoverPos = initHover.clone();
     this.diorama.setMahoragaDropReticle(true, initHover);
-    this.onToast('☸️ 魔虚羅・降臨地点を選択！（時間停止中 — マップの好きな場所をクリックして降臨）');
+    this.onToast('☸️ 魔虚羅・降臨地点を選択！マップの好きな場所をクリックして降臨');
     this._emitUI();
     return true;
   }
@@ -365,6 +366,7 @@ export class ShadowWatchGame {
   }
 
   pickSpotByScreen(clientX, clientY, rect) {
+    this.camera.updateMatrixWorld();
     let best = null;
     let bestDist = 42;
     const v = new THREE.Vector3();
@@ -406,15 +408,6 @@ export class ShadowWatchGame {
   }
 
   togglePause() {
-    if (this.mahoragaTargeting) {
-      return this.cancelMahoragaDrop();
-    }
-    if (this.activeSpotId) {
-      this.closeSpotFormation();
-      if (this.status === 'ready') return this.startBattle();
-      this.onToast('▶ 編成完了・戦闘再開！');
-      return true;
-    }
     if (this.status === 'ready') {
       return this.startBattle();
     }
@@ -683,8 +676,9 @@ export class ShadowWatchGame {
   }
 
   pickUnitByScreen(clientX, clientY, rect) {
+    this.camera.updateMatrixWorld();
     let best = null;
-    let bestDist = 34; // Generous 34px click radius so selecting moving/flying units feels effortless
+    let bestDist = 42; // Generous 42px click radius so clicking any unit (even inside a shrine) feels effortless
     const v = new THREE.Vector3();
     const checkPos = (pos, yOff, u) => {
       v.copy(pos);
@@ -711,6 +705,7 @@ export class ShadowWatchGame {
   }
 
   selectUnitsInScreenRect(x0, y0, x1, y1, rect, additive = false) {
+    this.camera.updateMatrixWorld();
     const minX = Math.min(x0, x1);
     const maxX = Math.max(x0, x1);
     const minY = Math.min(y0, y1);
@@ -758,27 +753,32 @@ export class ShadowWatchGame {
     let lockedTorii = false;
     let lastPos = null;
     let lastHG = false;
-    const instantSnap = this.isTimeFrozen() || this.status === 'ready';
+    const instantSnap = this.paused || this.status === 'ready';
+    const movableNormal = selected.filter((u) => !u.isMahoraga && u.spotId && !u.perchedOnTorii);
+    const nNorm = movableNormal.length;
 
-    for (const u of selected) {
+    selected.forEach((u) => {
       if (u.isMahoraga) {
         this.commandMahoragaMove(tx, tz);
         movedAny = true;
-        continue;
+        return;
       }
 
       const sp = u.spotId ? this.getSpot(u.spotId) : null;
-      if (!sp) continue;
+      if (!sp) return;
 
       const maxR = sp.moveRadius ?? 5.4;
       if (maxR <= 0 || u.perchedOnTorii) {
         lockedTorii = true;
-        continue;
+        return;
       }
 
-      // 所属する神社の一定範囲（moveRadius）内に収める（範囲外クリックは結界の境界へ滑らかにクランプ）
-      let fx = tx;
-      let fz = tz;
+      // 複数選択時は重ならないように小さく散開しつつ、所属神社の移動可能範囲（moveRadius）内へクランプ！
+      const normIdx = movableNormal.indexOf(u);
+      const spreadR = nNorm <= 1 ? 0 : Math.min(1.5, 0.72 + nNorm * 0.14);
+      const spreadAng = (normIdx / Math.max(1, nNorm)) * Math.PI * 2;
+      let fx = tx + Math.cos(spreadAng) * spreadR;
+      let fz = tz + Math.sin(spreadAng) * spreadR;
       const dx = fx - sp.x;
       const dz = fz - sp.z;
       const dist = Math.hypot(dx, dz);
@@ -823,7 +823,7 @@ export class ShadowWatchGame {
       }
       lastPos = new THREE.Vector3(fx, gy, fz);
       movedAny = true;
-    }
+    });
 
     if (movedAny && lastPos) {
       this.vfx.spawnMoveOrder(lastPos, lastHG);
@@ -865,32 +865,28 @@ export class ShadowWatchGame {
       return false;
     }
 
-    // 3) 神社式神が選択中なら、その所属神社の周辺クリックで位置調整！（編成停止中でもOK）
-    const selectedNormal = this.getSelectedUnits().filter((u) => !u.isMahoraga && u.spotId);
-    if (selectedNormal.length > 0) {
-      const sp = this.getSpot(selectedNormal[0].spotId);
-      const dToHome = sp ? Math.hypot(hit.x - sp.x, hit.z - sp.z) : Infinity;
+    // 3) 式神が選択中なら地面クリックで移動／位置調整！（別スポットを直接クリックした場合のみ別スポットを開く）
+    const selectedUnits = this.getSelectedUnits();
+    if (selectedUnits.length > 0) {
+      const onlyNormal = selectedUnits.filter((u) => !u.isMahoraga && u.spotId);
+      const sp = onlyNormal.length > 0 ? this.getSpot(onlyNormal[0].spotId) : null;
       const otherSpot = this.pickSpotAtWorld(hit.x, hit.z);
-      // 別の神社をクリックした場合のみ別神社を開き、それ以外は所属神社範囲内へ位置調整！
-      if (otherSpot && sp && otherSpot.id !== sp.id) {
+      if (onlyNormal.length === selectedUnits.length && otherSpot && sp && otherSpot.id !== sp.id) {
         this.clearSelection();
         return this.openSpotFormation(otherSpot.id);
       }
-      if (sp && sp.moveRadius > 0 && (dToHome <= sp.moveRadius + 2.2 || this.activeSpotId === sp.id)) {
-        return this.commandSelectedUnits(hit.x, hit.z);
-      }
+      return this.commandSelectedUnits(hit.x, hit.z);
     }
 
-    // 4) 5つの召喚スポットをクリック → 時間停止して編成モードへ！
+    // 4) 5つの召喚スポットをクリック → 編成トレイを開く（時間は止めない）
     const clickedSpot = this.pickSpotAtWorld(hit.x, hit.z);
     if (clickedSpot) {
       return this.openSpotFormation(clickedSpot.id);
     }
 
-    // 5) スポット編成中に範囲外の空き地面をクリック → 編成完了して時間再開
+    // 5) スポット編成トレイが開いていれば閉じる
     if (this.activeSpotId) {
       this.closeSpotFormation();
-      if (this.status === 'playing') this.onToast('▶ 編成完了・戦闘再開！');
       return true;
     }
 
@@ -1098,7 +1094,7 @@ export class ShadowWatchGame {
       spotLeash: spot.leash || 8.2,
       perchedOnTorii,
       inDedicatedPuddle,
-      summonedThisPause: Boolean(this.activeSpotId || this.status === 'ready'),
+      summonedThisPause: this.status === 'ready' || this.paused,
       hp: spec.hp,
       maxHp: spec.hp,
       mesh,
