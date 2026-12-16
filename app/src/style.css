@@ -781,10 +781,25 @@ html, body {
   cursor: pointer;
 }
 .spot-done-btn:hover { filter: brightness(1.12); }
+.spot-pill.kind-puddle:not(.active) {
+  border-color: rgba(62, 240, 212, 0.45);
+}
+.spot-pill.kind-torii:not(.active) {
+  border-color: rgba(200, 125, 255, 0.48);
+}
 .spot-slot-list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+.spot-slot-list.single {
+  grid-template-columns: minmax(0, 320px);
+  justify-content: center;
+}
+.shiki-btn.spot-match {
+  border-color: #ffe078;
+  box-shadow: 0 0 18px rgba(255, 224, 120, 0.55);
+  transform: translateY(-2px);
 }
 .spot-slot-card {
   display: flex;

@@ -201,9 +201,9 @@ function check(name, ok, detail = '') {
   g.energy = 180;
   g.summon('nue', true, 'spot_2');
   const nue = g.units[0];
-  // Orbit around Spot 2 (4.0, 5.0) for 3s
+  // Orbit around Spot 2 (3.8, 5.2) for 3s
   for (let i = 0; i < 60; i++) g.update(0.05);
-  const rAfter = Math.hypot(nue.mesh.position.x - 4.0, nue.mesh.position.z - 5.0);
+  const rAfter = Math.hypot(nue.mesh.position.x - 3.8, nue.mesh.position.z - 5.2);
   g._spawnEnemy('melee');
   const m = g.enemies[0];
   m.mesh.position.copy(nue.mesh.position);
@@ -525,6 +525,57 @@ function check(name, ok, detail = '') {
     '14. Rabbit Escape: 1 slot/8 clones disperse to 3 enemies, soak 56-dmg hit w/o bleed (8->7), & melt to Boss AoE (8->0)',
     singleSlot && dispersedToAll3 && singleHitKillsOnlyOne && wipedByAoE,
     `targets=${distinctTargets.size}/3, afterSingleOx=${aliveAfterOx}/8, afterBossAoE=${aliveAfterBossAoE}/8`
+  );
+}
+
+// 15. Dedicated Puddle (Toad-only 1 slot) + Torii Top (Nue-only 1 slot) + Global 9-unit cap across all 5 spots!
+{
+  const g = makeGame();
+  g.unlockAllShikigami();
+  g.startBattle();
+  g.spawnQueue = [];
+  g.energy = 180;
+
+  // Water Puddle rejects Dog & Nue, accepts ONLY 1 Toad with boosted range (+25%) & bind (+0.7s)
+  const puddleRejectsDog = g.summon('dog', true, 'spot_puddle') === false;
+  const puddleRejectsNue = g.summon('nue', true, 'spot_puddle') === false;
+  const puddleAcceptsToad = g.summon('toad', true, 'spot_puddle') === true;
+  const puddleBlocks2nd = g.summon('toad', true, 'spot_puddle') === false;
+  const puddleToad = g.units.find((u) => u.spotId === 'spot_puddle');
+
+  // Torii Top rejects Dog & Toad, accepts ONLY 1 Nue perched high on the vermilion gate
+  g.energy = 180;
+  const toriiRejectsDog = g.summon('dog', true, 'spot_torii') === false;
+  const toriiRejectsToad = g.summon('toad', true, 'spot_torii') === false;
+  const toriiAcceptsNue = g.summon('nue', true, 'spot_torii') === true;
+  const toriiBlocks2nd = g.summon('nue', true, 'spot_torii') === false;
+  const toriiNue = g.units.find((u) => u.spotId === 'spot_torii');
+  const nuePerchedHigh = Boolean(toriiNue && toriiNue.perchedOnTorii && toriiNue.mesh.position.y > 3.5);
+
+  // Test Puddle Toad boosted bind (2.1 + 0.7 = 2.8s) on road enemy 7.2m away (> base 6.2m, < 7.75m!)
+  g.closeSpotFormation();
+  g._spawnEnemy('melee');
+  const m = g.enemies[0];
+  m.mesh.position.set(8.6, g.diorama.getGroundY(8.6, 15.2) + 0.04, 15.2); // dist = 7.0m!
+  puddleToad.cooldown = 0;
+  g.update(0.05);
+  const puddleBoostOk = m.bindTimer > 2.5;
+
+  // Test Global 9-unit cap across all 5 spots (currently 2 units: 1 puddle + 1 torii -> fill 7 more across shrines -> 10th blocked!)
+  g.energy = 180;
+  for (let i = 0; i < 3; i++) g.summon('dog', true, 'spot_1');
+  g.energy = 180;
+  for (let i = 0; i < 3; i++) g.summon('dog', true, 'spot_2');
+  g.energy = 180;
+  const ninthOk = g.summon('dog', true, 'spot_3') === true;   // 9/9!
+  const tenthBlocked = g.summon('dog', true, 'spot_3') === false; // Blocked by global 9 cap despite spot_3 having 2 open slots!
+
+  check(
+    '15. Dedicated Puddle(Toad-only +bind/range) & Torii Top(Nue-only perched) + Global 9-unit cap across 5 spots',
+    puddleRejectsDog && puddleRejectsNue && puddleAcceptsToad && puddleBlocks2nd &&
+      toriiRejectsDog && toriiRejectsToad && toriiAcceptsNue && toriiBlocks2nd &&
+      nuePerchedHigh && puddleBoostOk && ninthOk && tenthBlocked && g.getActiveNormalCount() === 9,
+    `nueY=${toriiNue?.mesh.position.y.toFixed(2)}, bind=${m.bindTimer.toFixed(2)}s, total=${g.getActiveNormalCount()}/9, 10thBlocked=${tenthBlocked}`
   );
 }
 

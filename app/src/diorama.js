@@ -1120,8 +1120,104 @@ export function createShrineDiorama() {
   };
 
   addTorii(11.6, 10.6, 1.02, Math.PI / 2 - 0.15); // 東鳥居（直線参道の出口）
-  addTorii(4.8,  -2.2, 0.96, 0.15);              // 中央関所鳥居
+  addTorii(4.8,  -2.2, 1.12, 0.15);              // 中央関所・大鳥居（🦉 鵺専用の止まり木！）
   addTorii(11.8, -9.2, 0.96, Math.PI / 2);       // 本殿石段上の鳥居
+
+  // =========================================================================
+  // 3b) 3つの特徴ある召喚小社（水神の小社・苔丘の石舞台・竹林の守護社）＆ 蓮の水たまり造景
+  // =========================================================================
+  // 壱・水神の小社 (-6.6, 9.8)：遣水沿いの苔むした石の祠＋双石灯籠
+  {
+    const x = -6.6, z = 9.8;
+    const by = getGroundY(x, z);
+    const sx = x - 0.25, sz = z - 1.35; // 祠本体は陣の奥側に据え、手前に3体の式神が立てる空間を確保
+    const sby = getGroundY(sx, sz);
+    B.add(box, 'ishigaki', sx, sby + 0.22, sz, 0.22, 2.05, 0.5, 1.65);
+    B.add(box, 'cobble',   sx, sby + 0.49, sz, 0.22, 1.85, 0.1, 1.48);
+    B.add(box, 'woodDark', sx, sby + 1.02, sz, 0.22, 1.32, 0.98, 1.05);
+    B.add(box, 'shoji',    sx + 0.12, sby + 1.02, sz + 0.52, 0.22, 0.72, 0.56, 0.08);
+    B.add(box, 'roof',     sx, sby + 1.62, sz, 0.22, 2.05, 0.22, 1.65);
+    B.add(box, 'roof',     sx, sby + 1.92, sz, 0.22, 1.48, 0.42, 1.12);
+    B.add(box, 'gold',     sx, sby + 2.18, sz, 0.22, 1.56, 0.09, 0.14);
+    // 手前に小さな賽銭箱＆両脇の石灯籠
+    B.add(box, 'wood', sx + 0.18, sby + 0.66, sz + 0.72, 0.22, 0.56, 0.34, 0.34);
+    for (const side of [-1.28, 1.28]) {
+      const lx = sx + side * 0.96, lz = sz + 0.45 - side * 0.22;
+      const ly = getGroundY(lx, lz);
+      B.add(cyl6, 'stone', lx, ly + 0.45, lz, 0, 0.16, 0.9, 0.16);
+      B.add(box, 'shoji',  lx, ly + 0.96, lz, 0, 0.28, 0.26, 0.28);
+      B.add(cone4, 'roof', lx, ly + 1.24, lz, Math.PI / 4, 0.48, 0.28, 0.48);
+    }
+  }
+
+  // 弐・苔丘の石舞台 (3.8, 5.2)：高台頂の石組舞台＋四隅の朱柱と注連縄風紙垂＋奥の石祠
+  {
+    const x = 3.8, z = 5.2;
+    const by = getGroundY(x, z);
+    B.add(cyl8, 'ishigaki', x, by - 0.18, z, Math.PI / 8, 2.55, 0.48, 2.55);
+    B.add(cyl8, 'cobble',   x, by + 0.07, z, Math.PI / 8, 2.38, 0.09, 2.38);
+    // 四隅の朱塗りの結界柱（紙垂つき）
+    for (const [px, pz] of [[-1.7, -1.35], [1.7, -1.35], [-1.75, 1.45], [1.75, 1.45]]) {
+      const py = getGroundY(x + px, z + pz);
+      B.add(cyl6, 'torii', x + px, py + 0.68, z + pz, 0, 0.1, 1.38, 0.1);
+      B.add(box, 'gold',   x + px, py + 1.38, z + pz, 0, 0.16, 0.1, 0.16);
+      B.add(box, 'ofuda',  x + px, py + 0.98, z + pz + 0.12, 0, 0.14, 0.28, 0.04);
+    }
+    // 奥側に小さな苔石の社（眺望を妨げない低めの石祠）
+    const ax = x, az = z - 1.55;
+    const ay = getGroundY(ax, az);
+    B.add(box, 'stone', ax, ay + 0.35, az, 0, 1.15, 0.68, 0.78);
+    B.add(box, 'shoji', ax, ay + 0.68, az + 0.36, 0, 0.56, 0.4, 0.08);
+    B.add(box, 'roof',  ax, ay + 0.92, az, 0, 1.58, 0.2, 1.15);
+    B.add(box, 'gold',  ax, ay + 1.08, az, 0, 1.12, 0.08, 0.12);
+  }
+
+  // 参・竹林の守護社 (10.4, 1.4)：東参道を守る朱塗り二層屋根の守護小社＋石段
+  {
+    const x = 10.4, z = 1.4;
+    const sx = x + 1.35, sz = z - 0.85; // 東奥側に守護社を配置し、手前の参道脇に式神3体の陣
+    const sby = getGroundY(sx, sz);
+    const ry = -Math.PI / 4;
+    B.add(box, 'ishigaki', sx, sby + 0.28, sz, ry, 2.25, 0.58, 1.85);
+    B.add(box, 'wood',     sx, sby + 0.62, sz, ry, 2.05, 0.14, 1.68);
+    B.add(box, 'torii',    sx, sby + 1.18, sz, ry, 1.45, 1.05, 1.15);
+    B.add(box, 'shoji',    sx - 0.42, sby + 1.18, sz + 0.42, ry, 0.78, 0.64, 0.1);
+    B.add(box, 'roof',     sx, sby + 1.82, sz, ry, 2.38, 0.24, 1.92);
+    B.add(box, 'roof',     sx, sby + 2.18, sz, ry, 1.65, 0.44, 1.28);
+    B.add(box, 'gold',     sx, sby + 2.46, sz, ry, 1.72, 0.1, 0.14);
+    // 手前に小鳥居風の門柱
+    B.add(cyl6, 'torii', sx - 1.1, sby + 0.78, sz + 0.35, 0, 0.09, 1.45, 0.09);
+    B.add(cyl6, 'torii', sx - 0.2, sby + 0.78, sz + 1.25, 0, 0.09, 1.45, 0.09);
+    B.add(box, 'torii',  sx - 0.65, sby + 1.46, sz + 0.8, ry, 0.14, 0.14, 1.62);
+  }
+
+  // 水・蓮の水たまり (8.6, 8.2)：🐸蝦蟇専用スポットの苔石＆蓮の葉アクセント
+  {
+    const px = 8.6, pz = 8.2;
+    const py = getGroundY(px, pz);
+    for (const [ox, oz, sc] of [[-1.55, -0.85, 0.62], [1.45, -0.75, 0.54], [1.25, 1.15, 0.48], [-1.35, 1.05, 0.44]]) {
+      const ry = getGroundY(px + ox, pz + oz);
+      B.add(rock, 'rockDark', px + ox, ry + 0.22 * sc, pz + oz, ox * 1.3, 0.9 * sc, 0.58 * sc, 0.8 * sc);
+    }
+    // 水面に浮かぶ蓮の葉3枚＋淡い霊蓮花
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x2d7d4f, roughness: 0.55 });
+    const lotusMat = new THREE.MeshStandardMaterial({
+      color: 0xffcce6,
+      emissive: 0x70ffd8,
+      emissiveIntensity: 1.45,
+      roughness: 0.3,
+      toneMapped: false,
+    });
+    for (const [lx, lz, r] of [[-0.68, -0.45, 0.46], [0.72, -0.32, 0.42], [0.15, 0.68, 0.38]]) {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.05, 12), padMat);
+      pad.position.set(px + lx, py + 0.06, pz + lz);
+      group.add(pad);
+    }
+    const blossom = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), lotusMat);
+    blossom.position.set(px - 0.68, py + 0.2, pz - 0.45);
+    blossom.scale.set(1.1, 0.65, 1.1);
+    group.add(blossom);
+  }
 
   // Subtle roadside timber palisade fences with paper ofuda along the S-curve bend
   const addFence = (x0, z0, x1, z1, count) => {
@@ -1519,49 +1615,72 @@ export function createShrineDiorama() {
 
   const shrineY = getGroundY(SHRINE_SPAWN_XZ.x, SHRINE_SPAWN_XZ.z);
 
-  // --- 3つの式神召喚スポット（神聖な結界陣＋3スロットの視覚印） ---
+  // --- 5つの召喚スポット（3小社の結界陣 ＋ 水たまり蝦蟇専用 ＋ 大鳥居上・鵺専用） ---
   const spotVisuals = [];
   for (const sp of FORMATION_SPOTS) {
     const sg = new THREE.Group();
-    const sy = getGroundY(sp.x, sp.z) + 0.09;
+    const baseY = getGroundY(sp.x, sp.z);
+    const sy = sp.isToriiPerch ? baseY + (sp.perchHeight || 4.58) : baseY + 0.09;
     sg.position.set(sp.x, sy, sp.z);
 
+    const idleColor = sp.isToriiPerch
+      ? 0xc87dff
+      : sp.kind === 'puddle'
+        ? 0x3ef0d4
+        : sp.isHighGroundSpot
+          ? 0x9b7aff
+          : sp.isWaterSpot
+            ? 0x52d6ff
+            : 0xff9e6b;
+    const idleFill = sp.isToriiPerch
+      ? 0x6f2ec4
+      : sp.kind === 'puddle'
+        ? 0x168f84
+        : sp.isHighGroundSpot
+          ? 0x5d3ec4
+          : sp.isWaterSpot
+            ? 0x1b7c9c
+            : 0x8f4328;
+
+    const rOut = sp.max === 1 ? 1.38 : 2.16;
+    const rIn = sp.max === 1 ? 1.12 : 1.84;
+
     const outerMat = new THREE.MeshBasicMaterial({
-      color: sp.isHighGroundSpot ? 0x9b7aff : sp.isWaterSpot ? 0x52d6ff : 0xb08cff,
+      color: idleColor,
       transparent: true,
-      opacity: 0.72,
+      opacity: sp.isToriiPerch ? 0.85 : 0.72,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.88, 2.22, 32), outerMat);
+    const outerRing = new THREE.Mesh(new THREE.RingGeometry(rIn, rOut, 32), outerMat);
     outerRing.rotation.x = -Math.PI / 2;
     sg.add(outerRing);
 
     const innerMat = new THREE.MeshBasicMaterial({
-      color: 0xe6d6ff,
+      color: sp.isToriiPerch ? 0xffe4a8 : 0xe6d6ff,
       transparent: true,
-      opacity: 0.42,
+      opacity: sp.isToriiPerch ? 0.65 : 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const innerRing = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.24, 24), innerMat);
+    const innerRing = new THREE.Mesh(new THREE.RingGeometry(rIn * 0.56, rIn * 0.64, 24), innerMat);
     innerRing.rotation.x = -Math.PI / 2;
     innerRing.position.y = 0.01;
     sg.add(innerRing);
 
     const fillMat = new THREE.MeshBasicMaterial({
-      color: sp.isHighGroundSpot ? 0x5d3ec4 : sp.isWaterSpot ? 0x1b7c9c : 0x623db8,
+      color: idleFill,
       transparent: true,
-      opacity: 0.16,
+      opacity: sp.isToriiPerch ? 0.22 : 0.16,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const fillDisk = new THREE.Mesh(new THREE.CircleGeometry(1.88, 28), fillMat);
+    const fillDisk = new THREE.Mesh(new THREE.CircleGeometry(rIn, 28), fillMat);
     fillDisk.rotation.x = -Math.PI / 2;
     fillDisk.position.y = -0.01;
     sg.add(fillDisk);
 
-    // 3つのスロット位置インジケータ（式神が埋まると鮮やかに点灯）
+    // スロット位置インジケータ（3枠または専用1枠）
     const slotPips = [];
     for (const off of sp.slotOffsets) {
       const pipMat = new THREE.MeshBasicMaterial({
@@ -1573,7 +1692,7 @@ export function createShrineDiorama() {
       });
       const pip = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.38, 16), pipMat);
       pip.rotation.x = -Math.PI / 2;
-      const py = getGroundY(sp.x + off.x, sp.z + off.z) - sy + 0.1;
+      const py = sp.isToriiPerch ? 0.03 : getGroundY(sp.x + off.x, sp.z + off.z) - sy + 0.1;
       pip.position.set(off.x, py, off.z);
       sg.add(pip);
       slotPips.push({ mesh: pip, mat: pipMat });
@@ -1583,6 +1702,8 @@ export function createShrineDiorama() {
     spotVisuals.push({
       id: sp.id,
       spec: sp,
+      idleColor,
+      idleFill,
       group: sg,
       outerRing,
       outerMat,
@@ -1656,21 +1777,22 @@ export function createShrineDiorama() {
           sv.slotPips[i].mat.opacity = occ ? 0.92 : sv.isActive ? 0.72 : 0.42;
         }
         sv.filledCount = filled;
+        const maxSlots = sv.spec.max || 3;
         if (sv.isActive) {
           sv.outerMat.color.setHex(0xffd466);
           sv.outerMat.opacity = 0.96;
           sv.fillMat.color.setHex(0xffb84d);
           sv.fillMat.opacity = 0.28;
-        } else if (filled >= 3) {
+        } else if (filled >= maxSlots) {
           sv.outerMat.color.setHex(0x56f0a5);
-          sv.outerMat.opacity = 0.76;
+          sv.outerMat.opacity = 0.8;
           sv.fillMat.color.setHex(0x28996a);
-          sv.fillMat.opacity = 0.18;
+          sv.fillMat.opacity = 0.2;
         } else {
-          sv.outerMat.color.setHex(sv.spec.isHighGroundSpot ? 0x9b7aff : sv.spec.isWaterSpot ? 0x52d6ff : 0xb08cff);
-          sv.outerMat.opacity = 0.68;
-          sv.fillMat.color.setHex(sv.spec.isHighGroundSpot ? 0x5d3ec4 : sv.spec.isWaterSpot ? 0x1b7c9c : 0x623db8);
-          sv.fillMat.opacity = 0.14;
+          sv.outerMat.color.setHex(sv.idleColor);
+          sv.outerMat.opacity = sv.spec.isToriiPerch ? 0.84 : 0.68;
+          sv.fillMat.color.setHex(sv.idleFill);
+          sv.fillMat.opacity = sv.spec.isToriiPerch ? 0.2 : 0.14;
         }
       }
     },

@@ -197,16 +197,17 @@ const game = new ShadowWatchGame({
 
     btnAuto.classList.toggle('active', snap.autoPlay);
 
-    // 3つの召喚スポット選択バーを描画（innerHTML再生成せずDOM参照更新でクリック落ち防止）
+    // 5つの召喚拠点バーを描画（3小社＋水たまり[蝦蟇専用]＋大鳥居上[鵺専用]）
     const spots = snap.spots || [];
     if (spotBar.children.length !== spots.length) {
       spotBar.innerHTML = '';
       for (const sp of spots) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'spot-pill';
+        b.className = `spot-pill kind-${sp.kind || 'shrine'}`;
         b.dataset.spotId = sp.id;
-        b.innerHTML = `<span class="spot-key">${sp.key.toUpperCase()}</span><span class="spot-lbl">${sp.label}・${sp.name}</span><span class="spot-count">0/${sp.max}</span>`;
+        const badgePrefix = sp.kind === 'puddle' ? '🐸' : sp.kind === 'torii' ? '🦉' : sp.label;
+        b.innerHTML = `<span class="spot-key">${sp.key.toUpperCase()}</span><span class="spot-lbl">${badgePrefix} ${sp.name}</span><span class="spot-count">0/${sp.max}</span>`;
         b.addEventListener('click', () => {
           if (game.activeSpotId === sp.id) {
             game.closeSpotFormation();
@@ -222,12 +223,12 @@ const game = new ShadowWatchGame({
       if (!b) return;
       b.classList.toggle('active', snap.activeSpotId === sp.id);
       b.classList.toggle('full', sp.filled >= sp.max);
-      b.title = `[${sp.key.toUpperCase()}] ${sp.label}・${sp.name} — ${sp.shortHint}（クリックで時間停止して3体編成）`;
+      b.title = `[${sp.key.toUpperCase()}] ${sp.label}・${sp.name} — ${sp.shortHint}`;
       const cnt = b.querySelector('.spot-count');
       if (cnt) cnt.textContent = `${sp.filled}/${sp.max}`;
     });
 
-    // スポット編成トレイ（選択中スポットの3枠を表示・時間停止中！）
+    // スポット編成トレイ（選択中拠点の3枠 or 専用1枠を表示・時間停止中！）
     const activeSpot = spots.find((s) => s.id === snap.activeSpotId) || null;
     spotFormationTray.classList.toggle('hidden', !activeSpot);
     if (activeSpot) {
@@ -237,6 +238,7 @@ const game = new ShadowWatchGame({
         snap.status === 'ready'
           ? '▶ 編成完了・開戦 <kbd>Space</kbd>'
           : '▶ 編成完了・再開 <kbd>Space</kbd>';
+      spotSlotList.classList.toggle('single', activeSpot.max === 1);
       spotSlotList.innerHTML = '';
       activeSpot.slots.forEach((slot, sIdx) => {
         const card = document.createElement('div');
@@ -259,7 +261,12 @@ const game = new ShadowWatchGame({
             game.removeFromSpot(activeSpot.id, sIdx);
           });
         } else {
-          card.innerHTML = `<span class="slot-empty-txt">枠${sIdx + 1}：手印 / 1〜8で召喚</span>`;
+          const emptyMsg = activeSpot.allowedIds
+            ? activeSpot.allowedIds[0] === 'toad'
+              ? '🐸 蝦蟇専用枠：手印 / 2キーで配置'
+              : '🦉 鵺専用枠：手印 / 3キーで鳥居上へ配置'
+            : `枠${sIdx + 1}：手印 / 1〜8で召喚`;
+          card.innerHTML = `<span class="slot-empty-txt">${emptyMsg}</span>`;
         }
         spotSlotList.appendChild(card);
       });
@@ -283,25 +290,33 @@ const game = new ShadowWatchGame({
       mahoBanner.classList.add('hidden');
     }
 
-    // 段階解放 + 選択中スポット満員チェック(3/3) + 呪力（魔虚羅は別枠・ライフ2以上）
+    // 段階解放 + 全体上限(9体) + 選択中スポット満員/専用制限 + 呪力（魔虚羅は別枠・ライフ2以上）
     const unlockedSet = new Set(snap.unlockedIds || ['dog']);
-    const activeSpotFull = activeSpot ? activeSpot.filled >= activeSpot.max : snap.activeUnits >= (snap.maxUnits || 9);
+    const globalFull = Boolean(snap.maxUnits && snap.activeUnits >= snap.maxUnits);
+    const activeSpotFull = activeSpot ? activeSpot.filled >= activeSpot.max : globalFull;
     for (const u of SHIKIGAMI_LIST) {
       const entry = dockBtns[u.id];
       const unlocked = unlockedSet.has(u.id);
-      const capBlocked = !u.lifeCost && activeSpotFull;
+      const restrictedOut = !u.lifeCost && Boolean(activeSpot?.allowedIds && !activeSpot.allowedIds.includes(u.id));
+      const dedicatedMatch = !u.lifeCost && Boolean(activeSpot?.allowedIds && activeSpot.allowedIds.includes(u.id) && !activeSpotFull && !globalFull);
+      const capBlocked = !u.lifeCost && (globalFull || activeSpotFull || restrictedOut);
       const affordable = u.lifeCost
         ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
         : !capBlocked && snap.energy >= u.cost;
       entry.btn.classList.toggle('locked', !unlocked);
       entry.btn.classList.toggle('disabled', !unlocked || !affordable);
+      entry.btn.classList.toggle('spot-match', unlocked && dedicatedMatch && snap.energy >= u.cost);
       entry.costEl.textContent = unlocked ? (u.lifeCost ? '♥-1' : String(u.cost)) : '🔒';
       entry.btn.title = unlocked
-        ? capBlocked
-          ? `⚠️ この陣は満員（3/3）— 枠の ✕ で入れ替えるか別スポットを選択`
-          : u.lifeCost
-            ? `[${u.key}] ${u.name}（ライフ-1）— クリック後、マップで降臨地点を選択＆10秒間自由移動！`
-            : `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`
+        ? restrictedOut
+          ? `⚠️ 【${activeSpot.name}】は専用スポットのため ${u.name} は配置できません`
+          : globalFull && !u.lifeCost
+            ? `⚠️ 全体上限（${snap.activeUnits}/${snap.maxUnits}）— いずれかの陣で ✕ 解除して枠を空けてください`
+            : activeSpotFull && !u.lifeCost
+              ? `⚠️ この陣は満員（${activeSpot.filled}/${activeSpot.max}）— 枠の ✕ で入れ替えるか別スポットを選択`
+              : u.lifeCost
+                ? `[${u.key}] ${u.name}（ライフ-1）— クリック後、マップで降臨地点を選択＆10秒間自由移動！`
+                : `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`
         : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放（図鑑から全解放も可）`;
     }
 
@@ -599,6 +614,13 @@ window.addEventListener('pointerup', (e) => {
   const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
   if (mode === 'left' && !ptrDragged) {
+    if (!game.mahoragaTargeting) {
+      const pickedSpot = game.pickSpotByScreen(e.clientX, e.clientY, rect);
+      if (pickedSpot) {
+        game.openSpotFormation(pickedSpot.id);
+        return;
+      }
+    }
     game.handleGroundClick(nx, ny, false);
   } else if (mode === 'pan' && !ptrDragged && e.button === 2) {
     game.handleGroundClick(nx, ny, true);
@@ -651,9 +673,9 @@ window.addEventListener('keydown', (e) => {
     game.togglePause();
     return;
   }
-  if (lower === 'z' || lower === 'x' || lower === 'c') {
-    const idx = lower === 'z' ? 0 : lower === 'x' ? 1 : 2;
-    const sp = game.spots[idx];
+  const spotKeyMap = { z: 0, x: 1, c: 2, f: 3, g: 4 };
+  if (lower in spotKeyMap) {
+    const sp = game.spots[spotKeyMap[lower]];
     if (sp) {
       if (game.activeSpotId === sp.id) game.closeSpotFormation();
       else game.openSpotFormation(sp.id);

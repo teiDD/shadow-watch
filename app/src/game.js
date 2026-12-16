@@ -126,10 +126,11 @@ export class ShadowWatchGame {
     this.spawnTimer = 0;
     this.mahoragaUnit = null;
 
-    // 3スポット × 各3枠の編成状態＆時間停止制御（スポット編成中・魔虚羅降臨先選択中は時間を進めない！）
+    // 5つの召喚スポット（3小社×各3枠 ＋ 水たまり[蝦蟇専用1枠] ＋ 大鳥居上[鵺専用1枠]・全体上限9体）
     this.spots = FORMATION_SPOTS.map((sp) => ({
       ...sp,
-      slots: Array(MAX_PER_SPOT).fill(null),
+      max: sp.max || MAX_PER_SPOT,
+      slots: Array(sp.max || MAX_PER_SPOT).fill(null),
     }));
     this.activeSpotId = null;
     this.mahoragaTargeting = false;
@@ -141,8 +142,8 @@ export class ShadowWatchGame {
 
     this.onToast(
       unlockAll
-        ? '🔓 全9式神解放モード — 3つの陣をクリックして組み合わせを編成しよう！（編成中は時間停止）'
-        : '⛩️ 3つの陣をクリックして式神を編成（1陣3体まで・編成中は時間停止でカメラ手印もゆっくり召喚可）'
+        ? '🔓 全9式神解放 — 3つの小社・水たまり(蝦蟇専用)・大鳥居上(鵺専用)に最大9体編成！（編成中は時間停止）'
+        : '⛩️ 3小社・水たまり(蝦蟇専用)・大鳥居上(鵺専用)をクリックして編成（全体上限9体・編成中は時間停止）'
     );
     this._emitUI();
   }
@@ -181,7 +182,10 @@ export class ShadowWatchGame {
     }
     this.activeSpotId = sp.id;
     this._syncSpotVisuals();
-    this.onToast(`⏸ 【${sp.label}・${sp.name}】編成モード（時間停止中）— 手印または1〜8で最大${MAX_PER_SPOT}体配置`);
+    const ruleTxt = sp.allowedIds
+      ? `${sp.allowedIds.map((id) => SHIKIGAMI_MAP[id]?.name || id).join('・')}専用（1枠）`
+      : `最大${sp.max}体配置`;
+    this.onToast(`⏸ 【${sp.label}・${sp.name}】編成中（時間停止）— ${ruleTxt}`);
     this._emitUI();
     return true;
   }
@@ -189,7 +193,9 @@ export class ShadowWatchGame {
   closeSpotFormation() {
     if (!this.activeSpotId) return false;
     this.activeSpotId = null;
-    for (const u of this.units) u.summonedThisPause = false;
+    if (this.status !== 'ready') {
+      for (const u of this.units) u.summonedThisPause = false;
+    }
     this._syncSpotVisuals();
     this._emitUI();
     return true;
@@ -351,6 +357,25 @@ export class ShadowWatchGame {
     for (const sp of this.spots) {
       const d = Math.hypot(worldX - sp.x, worldZ - sp.z);
       if (d <= sp.radius + 0.65 && d < bestDist) {
+        bestDist = d;
+        best = sp;
+      }
+    }
+    return best;
+  }
+
+  pickSpotByScreen(clientX, clientY, rect) {
+    let best = null;
+    let bestDist = 42;
+    const v = new THREE.Vector3();
+    for (const sp of this.spots) {
+      const gy = this.diorama.getGroundY(sp.x, sp.z);
+      const y = sp.isToriiPerch ? gy + (sp.perchHeight || 4.58) : gy + 0.35;
+      v.set(sp.x, y, sp.z).project(this.camera);
+      const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      if (d < bestDist) {
         bestDist = d;
         best = sp;
       }
@@ -774,27 +799,52 @@ export class ShadowWatchGame {
       return this.beginMahoragaDrop();
     }
 
-    // 通常式神（1〜8）：対象スポット（最大3体）に配置！
+    // 通常式神（1〜8）：全体上限9体＆スポット専用制限＆スロット空きチェック！
+    if (MAX_SHIKIGAMI && this.getActiveNormalCount() >= MAX_SHIKIGAMI) {
+      if (fromPlayer) {
+        this.onToast(`⚠️ 式神の合計上限（${MAX_SHIKIGAMI}/${MAX_SHIKIGAMI}）！いずれかの陣で ✕ 解除して枠を空けてください`);
+      }
+      return false;
+    }
+
     let spot = targetSpotId ? this.getSpot(targetSpotId) : null;
     if (!spot && this.activeSpotId) {
       spot = this.getSpot(this.activeSpotId);
     }
     if (!spot) {
-      // スポット未選択のまま召喚された場合は空き枠がある最初のスポットを自動選択（編成ポーズへ）
-      spot = this.spots.find((s) => s.slots.some((u) => !u || u.dead)) || this.spots[0];
+      // スポット未選択時：専用スポット（蝦蟇→水たまり / 鵺→鳥居上）が空いていれば優先、なければ空きの小社を選択
+      const dedicated = this.spots.find(
+        (s) => s.allowedIds && s.allowedIds.includes(typeId) && s.slots.some((u) => !u || u.dead)
+      );
+      spot =
+        dedicated ||
+        this.spots.find(
+          (s) => (!s.allowedIds || s.allowedIds.includes(typeId)) && s.slots.some((u) => !u || u.dead)
+        ) ||
+        this.spots[0];
       if (fromPlayer && spot) {
         this.activeSpotId = spot.id;
       }
     }
 
+    // 専用スポット制限チェック（水たまり＝蝦蟇のみ / 鳥居の上＝鵺のみ）
+    if (spot.allowedIds && !spot.allowedIds.includes(typeId)) {
+      if (fromPlayer) {
+        const allowNames = spot.allowedIds.map((id) => `${SHIKIGAMI_MAP[id]?.icon || ''}${SHIKIGAMI_MAP[id]?.name || id}`).join('・');
+        this.onToast(`⚠️ 【${spot.label}・${spot.name}】には ${allowNames} のみ（${spot.max}体）配置できます！`);
+      }
+      return false;
+    }
+
     // 死亡済み参照を掃除して空きスロットを確認
-    for (let i = 0; i < MAX_PER_SPOT; i++) {
+    const spotMax = spot.max || MAX_PER_SPOT;
+    for (let i = 0; i < spotMax; i++) {
       if (spot.slots[i] && spot.slots[i].dead) spot.slots[i] = null;
     }
     const emptyIdx = spot.slots.findIndex((u) => !u);
     if (emptyIdx === -1) {
       if (fromPlayer) {
-        this.onToast(`⚠️ 【${spot.label}・${spot.name}】は満員（${MAX_PER_SPOT}/${MAX_PER_SPOT}）！✕で入れ替えるか別スポットを選択`);
+        this.onToast(`⚠️ 【${spot.label}・${spot.name}】は満員（${spotMax}/${spotMax}）！✕で入れ替えるか別スポットを選択`);
       }
       this._syncSpotVisuals();
       this._emitUI();
@@ -808,11 +858,18 @@ export class ShadowWatchGame {
 
     this.energy -= spec.cost;
 
-    // 選択されたスポットの該当スロット座標へ直接召喚！
+    // 選択されたスポットの該当スロット座標へ直接召喚（大鳥居の上は笠木の上へ！）
     const off = spot.slotOffsets[emptyIdx] || { x: 0, z: 0 };
     const sx = spot.x + off.x;
     const sz = spot.z + off.z;
-    const spawnPos = new THREE.Vector3(sx, this.diorama.getGroundY(sx, sz) + 0.04, sz);
+    const baseGroundY = this.diorama.getGroundY(sx, sz);
+    const perchedOnTorii = Boolean(spot.isToriiPerch && typeId === 'nue');
+    const inDedicatedPuddle = Boolean(spot.kind === 'puddle' && typeId === 'toad');
+    const spawnPos = new THREE.Vector3(
+      sx,
+      perchedOnTorii ? baseGroundY + (spot.perchHeight || 4.58) - 1.2 : baseGroundY + 0.04,
+      sz
+    );
 
     let mesh;
     let swarmClones = null;
@@ -877,11 +934,11 @@ export class ShadowWatchGame {
     let orbitAngle = 0;
     let orbitRing = null;
 
-    if (typeId === 'nue') {
-      // 鵺は配置されたスポットの中心上空を円旋回！
+    if (typeId === 'nue' && !perchedOnTorii) {
+      // 小社配置の鵺はスポット中心上空を円旋回！
       orbitCenter = new THREE.Vector3(spot.x, 0.1, spot.z);
       orbitRadius = spec.orbitRadius || 3.4;
-      orbitAngle = (emptyIdx / MAX_PER_SPOT) * Math.PI * 2;
+      orbitAngle = (emptyIdx / Math.max(1, spotMax)) * Math.PI * 2;
       orbitRing = this.vfx.createOrbitRing(orbitRadius);
       orbitRing.position.set(spot.x, this.diorama.getGroundY(spot.x, spot.z) + 0.06, spot.z);
     }
@@ -897,6 +954,8 @@ export class ShadowWatchGame {
       spotId: spot.id,
       slotIndex: emptyIdx,
       spotLeash: spot.leash || 8.2,
+      perchedOnTorii,
+      inDedicatedPuddle,
       summonedThisPause: Boolean(this.activeSpotId || this.status === 'ready'),
       hp: spec.hp,
       maxHp: spec.hp,
@@ -936,12 +995,16 @@ export class ShadowWatchGame {
     this.sound.playSummon(false);
 
     const filledNow = spot.slots.filter((u) => u && !u.dead).length;
-    if (holdHG) {
-      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}・高台射程+35%！）`);
+    if (perchedOnTorii) {
+      this.onToast('🦉 鵺が大鳥居の上に降臨！（鳥居ボーナス：雷撃射程+35%・連射+20%・近接無敵）');
+    } else if (inDedicatedPuddle) {
+      this.onToast('🐸 蝦蟇が蓮の水たまりへ潜伏！（水たまりボーナス：舌射程+25%・拘束+0.7s）');
+    } else if (holdHG) {
+      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${spotMax}・高台射程+35%！）`);
     } else if (typeId === 'rabbit') {
-      this.onToast(`🐇 脱兎（8羽）を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}・敵に自動分散）`);
+      this.onToast(`🐇 脱兎（8羽）を【${spot.label}・${spot.name}】へ配置（${filledNow}/${spotMax}・敵に自動分散）`);
     } else {
-      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}）`);
+      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${spotMax}）`);
     }
     this._emitUI();
     return true;
@@ -1406,54 +1469,83 @@ export class ShadowWatchGame {
           this.onToast('☸️ 魔虚羅が10秒の顕現を終え、影へ帰還した');
         }
       } else if (u.typeId === 'nue') {
-        // 鵺：手動指定前は先頭呪霊の参道付近を自動追尾旋回、手動指定後は指定地点を中心に円旋回！
-        if (!u.manualOrbit && leadEnemy) {
-          const lerpSpd = Math.min(1, dt * 1.4);
-          u.orbitCenter.x += (leadEnemy.mesh.position.x - u.orbitCenter.x) * lerpSpd;
-          u.orbitCenter.z += (leadEnemy.mesh.position.z - u.orbitCenter.z) * lerpSpd;
-          if (u.orbitRing) {
-            u.orbitRing.position.set(
-              u.orbitCenter.x,
-              this.diorama.getGroundY(u.orbitCenter.x, u.orbitCenter.z) + 0.06,
-              u.orbitCenter.z
-            );
-          }
-        }
-        const omega = (u.spec.moveSpeed || 4.8) / (u.orbitRadius || 3.3);
-        u.orbitAngle += omega * dt;
-        const goalX = u.orbitCenter.x + Math.cos(u.orbitAngle) * u.orbitRadius;
-        const goalZ = u.orbitCenter.z + Math.sin(u.orbitAngle) * u.orbitRadius;
-        const dx = goalX - u.mesh.position.x;
-        const dz = goalZ - u.mesh.position.z;
-        const distToOrbit = Math.hypot(dx, dz);
-
-        if (distToOrbit > 0.7) {
-          // 旋回軌道へ滑らかに飛んで合流
-          const flyStep = Math.min(distToOrbit, u.spec.moveSpeed * 1.55 * dt);
-          u.mesh.position.x += (dx / distToOrbit) * flyStep;
-          u.mesh.position.z += (dz / distToOrbit) * flyStep;
-          u.mesh.lookAt(goalX, 0.1, goalZ);
-        } else {
-          u.mesh.position.set(goalX, 0.1, goalZ);
-          u.mesh.lookAt(goalX - Math.sin(u.orbitAngle), 0.1, goalZ + Math.cos(u.orbitAngle));
-        }
-
-        if (u.cooldown <= 0 && aliveEnemies.length > 0) {
+        if (u.perchedOnTorii) {
+          // 鳥居の上の鵺：大鳥居の笠木の上に堂々と留まり、広範囲（+35%）＆高速（-20%間隔）で雷撃を降らせる！
+          u.mesh.position.set(
+            u.assignedPos.x,
+            u.assignedPos.y + Math.sin(this.elapsed * 3.2) * 0.1,
+            u.assignedPos.z
+          );
+          const toriiRange = u.spec.range * 1.35;
           const inRange = aliveEnemies.filter(
             (e) =>
               !e.dead &&
-              Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= u.spec.range
+              Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= toriiRange
           );
           if (inRange.length > 0) {
-            const picked = inRange[Math.floor(Math.random() * inRange.length)];
-            u.cooldown = u.spec.cooldown;
-            u.attackAnim = 1.0;
-            this.sound.playAttack('nue');
-            this._damageEnemy(picked, u.spec.damage);
-            this.vfx.spawnChainLightning([
-              u.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
-              picked.mesh.position.clone().add(new THREE.Vector3(0, 0.72, 0)),
-            ]);
+            const lookTarget = inRange[0];
+            u.mesh.lookAt(lookTarget.mesh.position.x, u.mesh.position.y, lookTarget.mesh.position.z);
+            if (u.cooldown <= 0) {
+              const picked = inRange[Math.floor(Math.random() * inRange.length)];
+              u.cooldown = u.spec.cooldown * 0.8;
+              u.attackAnim = 1.0;
+              this.sound.playAttack('nue');
+              this._damageEnemy(picked, u.spec.damage);
+              this.vfx.spawnChainLightning([
+                u.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+                picked.mesh.position.clone().add(new THREE.Vector3(0, 0.72, 0)),
+              ]);
+            }
+          }
+        } else {
+          // 小社配置の鵺：スポット中心上空を円旋回して雷撃
+          if (!u.manualOrbit && leadEnemy) {
+            const lerpSpd = Math.min(1, dt * 1.4);
+            u.orbitCenter.x += (leadEnemy.mesh.position.x - u.orbitCenter.x) * lerpSpd;
+            u.orbitCenter.z += (leadEnemy.mesh.position.z - u.orbitCenter.z) * lerpSpd;
+            if (u.orbitRing) {
+              u.orbitRing.position.set(
+                u.orbitCenter.x,
+                this.diorama.getGroundY(u.orbitCenter.x, u.orbitCenter.z) + 0.06,
+                u.orbitCenter.z
+              );
+            }
+          }
+          const omega = (u.spec.moveSpeed || 4.8) / (u.orbitRadius || 3.3);
+          u.orbitAngle += omega * dt;
+          const goalX = u.orbitCenter.x + Math.cos(u.orbitAngle) * u.orbitRadius;
+          const goalZ = u.orbitCenter.z + Math.sin(u.orbitAngle) * u.orbitRadius;
+          const dx = goalX - u.mesh.position.x;
+          const dz = goalZ - u.mesh.position.z;
+          const distToOrbit = Math.hypot(dx, dz);
+
+          if (distToOrbit > 0.7) {
+            const flyStep = Math.min(distToOrbit, u.spec.moveSpeed * 1.55 * dt);
+            u.mesh.position.x += (dx / distToOrbit) * flyStep;
+            u.mesh.position.z += (dz / distToOrbit) * flyStep;
+            u.mesh.lookAt(goalX, 0.1, goalZ);
+          } else {
+            u.mesh.position.set(goalX, 0.1, goalZ);
+            u.mesh.lookAt(goalX - Math.sin(u.orbitAngle), 0.1, goalZ + Math.cos(u.orbitAngle));
+          }
+
+          if (u.cooldown <= 0 && aliveEnemies.length > 0) {
+            const inRange = aliveEnemies.filter(
+              (e) =>
+                !e.dead &&
+                Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <= u.spec.range
+            );
+            if (inRange.length > 0) {
+              const picked = inRange[Math.floor(Math.random() * inRange.length)];
+              u.cooldown = u.spec.cooldown;
+              u.attackAnim = 1.0;
+              this.sound.playAttack('nue');
+              this._damageEnemy(picked, u.spec.damage);
+              this.vfx.spawnChainLightning([
+                u.mesh.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+                picked.mesh.position.clone().add(new THREE.Vector3(0, 0.72, 0)),
+              ]);
+            }
           }
         }
       } else if (u.typeId === 'deer') {
@@ -1526,16 +1618,26 @@ export class ShadowWatchGame {
           u.moveOrderActive = false;
         }
 
-        const effRange = u.onHighGround ? u.spec.range * HIGH_GROUND_RANGE_MULT : u.spec.range;
+        const effRange = u.onHighGround
+          ? u.spec.range * HIGH_GROUND_RANGE_MULT
+          : u.inDedicatedPuddle
+            ? u.spec.range * 1.25
+            : u.spec.range;
         const effKB = u.onHighGround && u.spec.knockback ? u.spec.knockback * HIGH_GROUND_KB_MULT : u.spec.knockback || 0;
 
-        // 1) 高台への移動中または高台防衛中（手動配置）
-        if (u.holdHighGround) {
+        // 1) 高台防衛 または 専用水たまり潜伏（蝦蟇が水たまりから動かず長射程の舌で参道の敵を拘束！）
+        if (u.holdHighGround || u.inDedicatedPuddle) {
+          if (u.inDedicatedPuddle) {
+            u.rippleTimer = (u.rippleTimer || 0) - dt;
+            if (u.rippleTimer <= 0) {
+              this.vfx.spawnWaterRipple(u.mesh.position);
+              u.rippleTimer = 1.4;
+            }
+          }
           if (distToAssigned > 0.45) {
             this._moveUnitToward(u, u.assignedPos, 0.35, dt);
           } else {
-            // 高台上に到達：定点を維持し、射程内に入った敵へ上から撃ち下ろす！
-            u.onHighGround = true;
+            if (u.holdHighGround) u.onHighGround = true;
             const inFireRange = aliveEnemies.filter(
               (e) =>
                 !e.dead &&
@@ -1545,6 +1647,8 @@ export class ShadowWatchGame {
             if (target) {
               u.mesh.lookAt(target.mesh.position.x, u.mesh.position.y, target.mesh.position.z);
               u.targetDist = Math.hypot(u.mesh.position.x - target.mesh.position.x, u.mesh.position.z - target.mesh.position.z);
+              u.restrainedTarget =
+                u.typeId === 'toad' && target.bindTimer > 0 && u.targetDist <= effRange + 0.6 ? target : null;
               if (u.cooldown <= 0) {
                 this._executeUnitAttack(u, target, aliveEnemies, effKB);
               }
@@ -1941,8 +2045,9 @@ export class ShadowWatchGame {
       this.vfx.spawnClawSlash(u.mesh.position, target.mesh.position);
       this._damageEnemy(target, u.spec.damage);
     } else if (u.typeId === 'toad') {
-      target.bindTimer = Math.max(target.bindTimer, u.spec.restrainTime);
-      target.slowTimer = 3.0;
+      const bindDur = u.spec.restrainTime + (u.inDedicatedPuddle ? 0.7 : 0);
+      target.bindTimer = Math.max(target.bindTimer, bindDur);
+      target.slowTimer = 3.2;
       u.restrainedTarget = target;
       this.vfx.spawnToadBind(target.mesh.position);
       this._damageEnemy(target, u.spec.damage);
@@ -2002,13 +2107,16 @@ export class ShadowWatchGame {
     const curWave = curStage?.waves?.[this.stageWaveIndex];
     const spotsSnap = this.spots.map((sp) => ({
       id: sp.id,
+      kind: sp.kind || 'shrine',
       label: sp.label,
       key: sp.key,
       name: sp.name,
       shortHint: sp.shortHint,
+      allowedIds: sp.allowedIds || null,
       isWaterSpot: sp.isWaterSpot,
       isHighGroundSpot: sp.isHighGroundSpot,
-      max: MAX_PER_SPOT,
+      isToriiPerch: Boolean(sp.isToriiPerch),
+      max: sp.max || MAX_PER_SPOT,
       slots: sp.slots.map((u, idx) =>
         u && !u.dead
           ? {
