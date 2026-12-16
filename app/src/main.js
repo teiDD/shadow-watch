@@ -154,9 +154,11 @@ const game = new ShadowWatchGame({
     }
 
     lifeHearts.textContent = '♥ '.repeat(snap.lives).trim() || '✕';
-    energyVal.textContent = String(Math.floor(snap.energy));
+    energyVal.textContent = `${Math.floor(snap.energy)}/${snap.maxEnergy}`;
     energyFill.style.width = `${(snap.energy / snap.maxEnergy) * 100}%`;
-    unitsVal.textContent = String(snap.activeUnits);
+    const atCap = Boolean(snap.maxUnits && snap.activeUnits >= snap.maxUnits);
+    unitsVal.textContent = snap.maxUnits ? `${snap.activeUnits}/${snap.maxUnits}` : String(snap.activeUnits);
+    unitsVal.classList.toggle('at-cap', atCap);
     killsVal.textContent = String(snap.kills);
 
     readyPill.classList.toggle('hidden', snap.status !== 'ready');
@@ -201,19 +203,22 @@ const game = new ShadowWatchGame({
       mahoBanner.classList.add('hidden');
     }
 
-    // 段階解放 + 呪力（魔虚羅はライフ2以上）で召喚可否とロック状態を更新
+    // 段階解放 + 式神上限(8体) + 呪力（魔虚羅は別枠・ライフ2以上）で召喚可否とロック状態を更新
     const unlockedSet = new Set(snap.unlockedIds || ['dog']);
     for (const u of SHIKIGAMI_LIST) {
       const entry = dockBtns[u.id];
       const unlocked = unlockedSet.has(u.id);
+      const capBlocked = !u.lifeCost && Boolean(snap.maxUnits && snap.activeUnits >= snap.maxUnits);
       const affordable = u.lifeCost
         ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
-        : snap.energy >= u.cost;
+        : !capBlocked && snap.energy >= u.cost;
       entry.btn.classList.toggle('locked', !unlocked);
       entry.btn.classList.toggle('disabled', !unlocked || !affordable);
       entry.costEl.textContent = unlocked ? (u.lifeCost ? '♥-1' : String(u.cost)) : '🔒';
       entry.btn.title = unlocked
-        ? `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`
+        ? capBlocked
+          ? `⚠️ 式神上限（${snap.activeUnits}/${snap.maxUnits}）— 選択して Backspace で帰還させると枠を空けられます`
+          : `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`
         : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放（図鑑から全解放も可）`;
     }
 
@@ -340,7 +345,7 @@ tabShikigami.addEventListener('click', () => {
   tabEnemies.classList.remove('active');
   guideGrid.classList.remove('hidden');
   enemyGrid.classList.add('hidden');
-  guideSub.textContent = '本殿から召喚（上限なし）→ クリック/ドラッグ枠で式神選択 → 高台・水辺・参道へ移動指示（Q全選択 / Tab切替 / WASD視点移動）';
+  guideSub.textContent = '本殿から召喚（最大8体・呪力上限180）→ クリック/ドラッグ枠で選択 → 移動指示（Backspaceで影へ帰還 / Q全選択 / Tab切替 / WASD視点移動）';
 });
 tabEnemies.addEventListener('click', () => {
   tabEnemies.classList.add('active');
@@ -571,6 +576,10 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') {
     e.preventDefault();
     game.cycleUnitSelection();
+    return;
+  }
+  if (e.key === 'Backspace' || e.key === 'Delete') {
+    if (game.dismissSelectedUnits() > 0) e.preventDefault();
     return;
   }
   if (lower === 'q') {

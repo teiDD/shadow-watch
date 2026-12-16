@@ -99,6 +99,7 @@ html, body {
   color: #a9bce0;
 }
 .meta-chip strong { color: #eef3ff; font-weight: 700; }
+.meta-chip strong.at-cap { color: #ffb366; }
 
 /* Top-Right: Compact Icon-Only Toolbar */
 .hud-bar-right {

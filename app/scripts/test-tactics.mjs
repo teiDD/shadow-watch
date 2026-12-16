@@ -75,23 +75,33 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 2. Unlimited shikigami deployment & Shrine spawn origin (NOT center of map!)
+// 2. Squad cap (MAX_SHIKIGAMI=8), Energy cap (MAX_ENERGY=180), Shrine spawn origin, & dismissSelectedUnits
 {
   const g = makeGame();
   g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 320;
+  g.energy = 180;
   const ok1 = g.summon('rabbit');
   const ok2 = g.summon('rabbit');
   const ok3 = g.summon('dog');
   const ok4 = g.summon('toad');
+  g.energy = 180;
   const ok5 = g.summon('elephant');
+  g.energy = 180;
+  const ok6 = g.summon('dog');
+  const ok7 = g.summon('dog');
+  const ok8 = g.summon('dog');
+  const blocked9th = g.summon('dog') === false; // Hit 8/8 squad cap!
   const allFromShrine = g.units.every((u) => Math.hypot(u.mesh.position.x - 8.6, u.mesh.position.z - -6.4) < 1.6);
+  // Dismiss 1 selected unit to free a slot & receive partial refund
+  g.selectUnit(g.units[0]);
+  const dismissed = g.dismissSelectedUnits();
+  const canSummonAgain = g.summon('dog') === true;
   check(
-    '2. Unlimited squad (>3 units) & all spawn from Main Shrine courtyard',
-    ok1 && ok2 && ok3 && ok4 && ok5 && g.getActiveNormalCount() === 5 && allFromShrine,
-    `active=${g.getActiveNormalCount()}, allFromShrine=${allFromShrine}`
+    '2. Squad cap (8/8 blocks 9th, dismiss frees slot) & all spawn from Main Shrine courtyard',
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && blocked9th && dismissed === 1 && canSummonAgain && g.getActiveNormalCount() === 8 && allFromShrine,
+    `active=${g.getActiveNormalCount()}/8, blocked9th=${blocked9th}, dismissed=${dismissed}`
   );
 }
 
@@ -369,12 +379,12 @@ function check(name, ok, detail = '') {
 
   const unlockedRabbit = g.unlockedIds.has('rabbit');
   const waitingStage = g.waitingForNextWave === true && g.waitingKind === 'stage';
-  const unitsRecalled = g.getActiveNormalCount() === 0 && g.units.length === 0;
-  const stage2BudgetClean = g.energy >= 70 && g.energy <= 95;
+  const unitsCarriedOver = g.getActiveNormalCount() >= 1; // Squad carries into next stage as waves get stronger!
+  const energyCapped = g.energy <= 180;
   check(
-    '11. Stage 1 Boss unlock + units recalled to shadows on stage clear + clean Stage 2 budget',
-    onlyDogInit && blockedElephant && blockedRabbit && dogOk && hadBossRabbit && unlockedRabbit && waitingStage && unitsRecalled && stage2BudgetClean,
-    `unlocked=[${[...g.unlockedIds].join(',')}], unitsAfterClear=${g.units.length}, stage2Energy=${Math.floor(g.energy)}`
+    '11. Stage 1 Boss unlocks Rabbit Escape, surviving squad carries over, & energy respects 180 cap',
+    onlyDogInit && blockedElephant && blockedRabbit && dogOk && hadBossRabbit && unlockedRabbit && waitingStage && unitsCarriedOver && energyCapped,
+    `unlocked=[${[...g.unlockedIds].join(',')}], unitsCarried=${g.getActiveNormalCount()}, energy=${Math.floor(g.energy)}/180`
   );
 }
 
@@ -416,25 +426,26 @@ function check(name, ok, detail = '') {
     bossRab.mesh.userData.isShikigamiEnemy === true &&
     bossRab.mesh.userData.enemyScale >= 1.75;
 
-  // Verify tiered cost-power curve via config snapshot
-  const dogCost = g.units.length === 0 ? 25 : 0;
+  // Verify tiered cost-power curve & energy cap (180)
   g.unlockAllShikigami();
-  g.energy = 320;
+  g.energy = 180;
   g.summon('dog');
-  const eAfterDog = g.energy;
+  const dogSpent = 180 - g.energy;
+  g.energy = 180;
   g.summon('elephant');
-  const eAfterEle = g.energy;
+  const eleSpent = 180 - g.energy;
+  g.energy = 180;
   g.summon('ox');
-  const eAfterOx = g.energy;
-  const costsOk = (320 - eAfterDog) === 25 && (eAfterDog - eAfterEle) === 145 && (eAfterEle - eAfterOx) === 150;
+  const oxSpent = 180 - g.energy;
+  const costsOk = dogSpent === 25 && eleSpent === 145 && oxSpent === 150 && g.getSnapshot().maxEnergy === 180 && g.getSnapshot().maxUnits === 8;
   const eleSpec = g.units.find((u) => u.typeId === 'elephant').spec;
   const oxSpec = g.units.find((u) => u.typeId === 'ox').spec;
   const powerOk = eleSpec.hp >= 420 && eleSpec.damage >= 55 && oxSpec.hp >= 400 && oxSpec.damage >= 68;
 
   check(
-    '13. Shadow Enemy Shikigami & Giant Boss models (>=1.75x) + Dog(25) vs Elephant(145)/Ox(150) curve',
+    '13. Shadow Enemy Shikigami & Giant Boss models (>=1.75x) + Dog(25) vs Elephant(145)/Ox(150) & caps(180/8)',
     modelsOk && costsOk && powerOk,
-    `bossScale=${bossRab.mesh.userData.enemyScale}, costs=25/145/150(${costsOk}), eleHP=${eleSpec.hp}, oxDmg=${oxSpec.damage}`
+    `bossScale=${bossRab.mesh.userData.enemyScale}, costs=${dogSpent}/${eleSpent}/${oxSpent}, caps=180/8`
   );
 }
 

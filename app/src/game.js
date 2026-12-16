@@ -10,6 +10,7 @@ import {
   START_ENERGY,
   ENERGY_REGEN,
   START_LIVES,
+  MAX_SHIKIGAMI,
   INTER_WAVE_DURATION,
   INTER_STAGE_DURATION,
   HIGH_GROUND_RANGE_MULT,
@@ -169,20 +170,26 @@ export class ShadowWatchGame {
     return Math.round(base + ratio * span);
   }
 
-  _recallUnitsForNextStage() {
-    let recalled = 0;
-    for (const u of this.units) {
-      if (!u.dead) {
-        recalled += 1;
-        this.vfx.spawnShadowSummon(u.mesh.position, false);
+  dismissSelectedUnits() {
+    const selected = this.getSelectedUnits().filter((u) => !u.isMahoraga);
+    if (selected.length === 0) return 0;
+    let refunded = 0;
+    for (const u of selected) {
+      u.dead = true;
+      this.selectedIds.delete(u.id);
+      if (u.orbitRing) {
+        this.vfx.removeOrbitRing(u.orbitRing);
+        u.orbitRing = null;
       }
-      if (u.orbitRing) this.vfx.removeOrbitRing(u.orbitRing);
+      this.vfx.spawnShadowSummon(u.mesh.position, false);
       this.scene.remove(u.mesh);
+      refunded += Math.round((u.spec.cost || 0) * 0.3);
     }
-    this.units = [];
-    this.selectedIds.clear();
-    this.mahoragaUnit = null;
-    return recalled;
+    this.units = this.units.filter((u) => !u.dead);
+    this.energy = Math.min(MAX_ENERGY, this.energy + refunded);
+    this.onToast(`🌑 ${selected.length}体の式神を影へ帰還（呪力 +${refunded} 還元）`);
+    this._emitUI();
+    return selected.length;
   }
 
   callNextWaveEarly() {
@@ -580,7 +587,13 @@ export class ShadowWatchGame {
       return true;
     }
 
-    // 通常式神：上限なし！呪力のみで自由に編成
+    // 通常式神：展開上限チェック（MAX_SHIKIGAMI体まで）＆呪力チェック
+    if (MAX_SHIKIGAMI && this.getActiveNormalCount() >= MAX_SHIKIGAMI) {
+      if (fromPlayer) {
+        this.onToast(`⚠️ 式神上限（${MAX_SHIKIGAMI}/${MAX_SHIKIGAMI}）！式神を選択して Backspace で帰還させると枠を空けられます`);
+      }
+      return false;
+    }
     if (this.energy < spec.cost) {
       if (fromPlayer) this.onToast(`呪力不足（必要: ${spec.cost} / 現在: ${Math.floor(this.energy)}）`);
       return false;
@@ -681,9 +694,13 @@ export class ShadowWatchGame {
   _spawnEnemy(typeId) {
     const base = ENEMY_TYPES[typeId];
     if (!base) return;
-    // Stage-based mild scaling (keeps each stage's hand-tuned HP crisp while scaling gently in late waves)
-    const scaleHp = base.shikiModel ? 1 + this.stageIndex * 0.04 : 1 + this.waveIndex * 0.08;
-    const scaleDmg = base.shikiModel ? 1 + this.stageIndex * 0.025 : 1 + this.waveIndex * 0.04;
+    // Waveが進むほど着実に強化（味方の式神が蓄積していくため、敵側も連続的に押し返す強度へ上昇）
+    const scaleHp = base.shikiModel
+      ? (base.isBoss ? 1 + this.stageIndex * 0.04 : 1 + this.waveIndex * 0.042)
+      : 1 + this.waveIndex * 0.08;
+    const scaleDmg = base.shikiModel
+      ? (base.isBoss ? 1 + this.stageIndex * 0.05 : 1 + this.waveIndex * 0.032)
+      : 1 + this.waveIndex * 0.04;
     const mesh = base.shikiModel
       ? createShadowEnemyShikigamiModel(base.shikiModel, Boolean(base.isBoss), base.bossScale || null)
       : createEnemyModel(typeId);
@@ -1014,19 +1031,16 @@ export class ShadowWatchGame {
         }
 
         if (this.stageIndex + 1 < STAGES.length) {
-          // 段階クリア：盤面の式神を影へ帰還させてリセットし、次段階の基準呪力で新鮮な布陣へ！
-          const recalled = this._recallUnitsForNextStage();
+          // 段階クリア：生存式神はそのまま次の段階へ続投！（少額の呪力報酬＋ライフ1回復、上限あり）
           const nextStage = STAGES[this.stageIndex + 1];
-          const baseNext = nextStage?.startEnergy ?? START_ENERGY;
-          const carryover = Math.min(20, Math.round(this.energy * 0.15 + recalled * 3));
-          this.energy = Math.min(MAX_ENERGY, baseNext + carryover);
+          this.energy = Math.min(MAX_ENERGY, this.energy + 20);
           if (this.lives < START_LIVES) this.lives += 1;
           this.waitingForNextWave = true;
           this.waitingKind = 'stage';
           this.interWaveMax = INTER_STAGE_DURATION;
           this.interWaveTimer = INTER_STAGE_DURATION;
           this.cw.setMood('normal');
-          this.onToast(`🌑 第${curStage.id}段階 制圧！式神は影へ還り、第${nextStage.id}段階へ再編成（呪力 ${Math.floor(this.energy)}）`);
+          this.onToast(`🎉 第${curStage.id}段階 制圧！次段階は敵がさらに強化されます（呪力+20・上限${MAX_ENERGY}）`);
         } else {
           this.status = 'victory';
           this.cw.setMood('normal');
@@ -1544,6 +1558,7 @@ export class ShadowWatchGame {
       kills: this.kills,
       autoPlay: this.autoPlay,
       activeUnits: activeNormal,
+      maxUnits: MAX_SHIKIGAMI,
       rallyLabel: this.rallyLabel,
       rallyInWater: this.diorama.isWaterArea(this.rallyPoint.x, this.rallyPoint.z),
       rallyHighGround: this.diorama.isHighGround(this.rallyPoint.x, this.rallyPoint.z),
