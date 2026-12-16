@@ -1738,6 +1738,22 @@ export function createShrineDiorama() {
   mahoragaDropRing.add(dropOuter, dropInner, dropDisc);
   group.add(mahoragaDropRing);
 
+  // --- 式神の神社周辺・移動可能エリアリング（選択した式神の所属神社を中心に半径rを表示） ---
+  const shrineBoundsRing = new THREE.Group();
+  shrineBoundsRing.visible = false;
+  const boundsOuter = new THREE.Mesh(
+    new THREE.RingGeometry(0.95, 1.0, 56),
+    new THREE.MeshBasicMaterial({ color: 0x6ef2ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+  );
+  boundsOuter.rotation.x = -Math.PI / 2;
+  const boundsFill = new THREE.Mesh(
+    new THREE.CircleGeometry(0.95, 48),
+    new THREE.MeshBasicMaterial({ color: 0x45c8ff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
+  );
+  boundsFill.rotation.x = -Math.PI / 2;
+  shrineBoundsRing.add(boundsOuter, boundsFill);
+  group.add(shrineBoundsRing);
+
   // 旧rallyRingは不要になったため非表示化（互換APIは残す）
   if (rallyRing) rallyRing.visible = false;
 
@@ -1800,6 +1816,13 @@ export function createShrineDiorama() {
       mahoragaDropRing.visible = Boolean(visible);
       if (visible && vec3) {
         mahoragaDropRing.position.set(vec3.x, getGroundY(vec3.x, vec3.z) + 0.12, vec3.z);
+      }
+    },
+    setShrineMoveBounds(visible, x = 0, z = 0, radius = 5.4) {
+      shrineBoundsRing.visible = Boolean(visible && radius > 0.1);
+      if (shrineBoundsRing.visible) {
+        shrineBoundsRing.position.set(x, getGroundY(x, z) + 0.14, z);
+        shrineBoundsRing.scale.set(radius, 1, radius);
       }
     },
     setSelectedPad(id) {

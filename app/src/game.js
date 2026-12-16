@@ -607,6 +607,31 @@ export class ShadowWatchGame {
         u.selectRing.visible = !u.dead && this.selectedIds.has(u.id);
       }
     }
+    // 神社/水たまりの式神が選択されている場合、所属スポット周りの移動可能エリアリング（半径5.4m）を可視化！
+    if (this.diorama && this.diorama.setShrineMoveBounds) {
+      const sel = this.getSelectedUnits().filter((u) => !u.isMahoraga && u.spotId);
+      if (sel.length > 0) {
+        const sp = this.getSpot(sel[0].spotId);
+        if (sp && sp.moveRadius > 0) {
+          this.diorama.setShrineMoveBounds(true, sp.x, sp.z, sp.moveRadius);
+        } else {
+          this.diorama.setShrineMoveBounds(false);
+        }
+      } else {
+        this.diorama.setShrineMoveBounds(false);
+      }
+    }
+  }
+
+  selectUnitById(unitId) {
+    const unit = this.units.find((u) => !u.dead && u.id === unitId);
+    if (!unit) return false;
+    this.selectUnit(unit, false);
+    const sp = unit.spotId ? this.getSpot(unit.spotId) : null;
+    if (sp && sp.moveRadius > 0) {
+      this.onToast(`📍 ${unit.spec.icon} ${unit.spec.name} を選択 — 【${sp.label}・${sp.name}】の青い円内（半径${sp.moveRadius}m）をクリックして位置調整！`);
+    }
+    return true;
   }
 
   getSelectedUnits() {
@@ -718,13 +743,102 @@ export class ShadowWatchGame {
   }
 
   commandSelectedUnits(worldX, worldZ) {
-    // 自由移動できるのは魔虚羅のみ！通常式神は各スポット（3枠）に紐づいて防衛する
-    if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
-      return this.commandMahoragaMove(worldX, worldZ);
-    }
     const selected = this.getSelectedUnits();
-    if (selected.length > 0) {
-      this.onToast('⛩️ 通常式神はスポット固定防衛です（自由移動できるのは魔虚羅のみ）');
+    if (selected.length === 0) {
+      if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+        return this.commandMahoragaMove(worldX, worldZ);
+      }
+      return false;
+    }
+
+    const tx = Math.max(-20.8, Math.min(20.8, worldX));
+    const tz = Math.max(-20.8, Math.min(20.8, worldZ));
+    let movedAny = false;
+    let clampedAny = false;
+    let lockedTorii = false;
+    let lastPos = null;
+    let lastHG = false;
+    const instantSnap = this.isTimeFrozen() || this.status === 'ready';
+
+    for (const u of selected) {
+      if (u.isMahoraga) {
+        this.commandMahoragaMove(tx, tz);
+        movedAny = true;
+        continue;
+      }
+
+      const sp = u.spotId ? this.getSpot(u.spotId) : null;
+      if (!sp) continue;
+
+      const maxR = sp.moveRadius ?? 5.4;
+      if (maxR <= 0 || u.perchedOnTorii) {
+        lockedTorii = true;
+        continue;
+      }
+
+      // 所属する神社の一定範囲（moveRadius）内に収める（範囲外クリックは結界の境界へ滑らかにクランプ）
+      let fx = tx;
+      let fz = tz;
+      const dx = fx - sp.x;
+      const dz = fz - sp.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > maxR) {
+        fx = sp.x + (dx / dist) * maxR;
+        fz = sp.z + (dz / dist) * maxR;
+        clampedAny = true;
+      }
+      fx = Math.max(-20.8, Math.min(20.8, fx));
+      fz = Math.max(-20.8, Math.min(20.8, fz));
+      const gy = this.diorama.getGroundY(fx, fz);
+
+      if (u.typeId === 'nue') {
+        u.manualOrbit = true;
+        u.orbitCenter.set(fx, 0.1, fz);
+        if (u.orbitRing) {
+          u.orbitRing.position.set(fx, gy + 0.06, fz);
+        }
+        if (instantSnap) {
+          u.mesh.position.set(fx + Math.cos(u.orbitAngle) * u.orbitRadius, 0.1, fz + Math.sin(u.orbitAngle) * u.orbitRadius);
+        }
+      } else {
+        const hg = this.diorama.getHighGroundAt(fx, fz, 0.0);
+        const canHG = Boolean(hg && u.spec.canUseHighGround);
+        u.assignedPos.set(fx, gy + 0.04, fz);
+        u.holdHighGround = canHG;
+        u.onHighGround = canHG;
+        u.moveOrderActive = !instantSnap;
+        if (instantSnap) {
+          u.mesh.position.set(fx, gy + 0.04, fz);
+          if (u.swarmClones) {
+            for (const c of u.swarmClones) {
+              if (!c.dead) {
+                const cx = fx + Math.cos(c.orbitAngle) * c.formationR;
+                const cz = fz + Math.sin(c.orbitAngle) * c.formationR;
+                c.mesh.position.set(cx, this.diorama.getGroundY(cx, cz) + 0.04, cz);
+              }
+            }
+          }
+        }
+        lastHG = canHG;
+      }
+      lastPos = new THREE.Vector3(fx, gy, fz);
+      movedAny = true;
+    }
+
+    if (movedAny && lastPos) {
+      this.vfx.spawnMoveOrder(lastPos, lastHG);
+      if (clampedAny) {
+        this.onToast('⛩️ 神社の結界範囲内（境界）へ位置を調整しました');
+      } else if (lastHG) {
+        this.onToast('⛰ 高台ポジションへ位置調整！（射程+35%・撃退+25%）');
+      } else if (instantSnap) {
+        this.onToast('📍 神社周りの配置位置を調整しました');
+      }
+      this._emitUI();
+      return true;
+    }
+    if (lockedTorii) {
+      this.onToast('🦉 大鳥居の上の鵺は鳥居上から動けません（雷撃射程+35%）');
     }
     return false;
   }
@@ -740,27 +854,55 @@ export class ShadowWatchGame {
       return this.confirmMahoragaDrop(hit.x, hit.z);
     }
 
-    // 2) 魔虚羅が降臨中なら右クリックはどこでも魔虚羅の自由移動
-    if (isRightClick && this.mahoragaUnit && !this.mahoragaUnit.dead) {
-      return this.commandMahoragaMove(hit.x, hit.z);
+    // 2) 右クリック：選択中の式神（神社範囲内）または魔虚羅（マップ全域）を移動！
+    if (isRightClick) {
+      if (this.selectedIds.size > 0) {
+        return this.commandSelectedUnits(hit.x, hit.z);
+      }
+      if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+        return this.commandMahoragaMove(hit.x, hit.z);
+      }
+      return false;
     }
 
-    // 3) 3つの召喚スポットをクリック → 時間停止してその陣の3枠編成モードへ！
+    // 3) 神社式神が選択中なら、その所属神社の周辺クリックで位置調整！（編成停止中でもOK）
+    const selectedNormal = this.getSelectedUnits().filter((u) => !u.isMahoraga && u.spotId);
+    if (selectedNormal.length > 0) {
+      const sp = this.getSpot(selectedNormal[0].spotId);
+      const dToHome = sp ? Math.hypot(hit.x - sp.x, hit.z - sp.z) : Infinity;
+      const otherSpot = this.pickSpotAtWorld(hit.x, hit.z);
+      // 別の神社をクリックした場合のみ別神社を開き、それ以外は所属神社範囲内へ位置調整！
+      if (otherSpot && sp && otherSpot.id !== sp.id) {
+        this.clearSelection();
+        return this.openSpotFormation(otherSpot.id);
+      }
+      if (sp && sp.moveRadius > 0 && (dToHome <= sp.moveRadius + 2.2 || this.activeSpotId === sp.id)) {
+        return this.commandSelectedUnits(hit.x, hit.z);
+      }
+    }
+
+    // 4) 5つの召喚スポットをクリック → 時間停止して編成モードへ！
     const clickedSpot = this.pickSpotAtWorld(hit.x, hit.z);
-    if (clickedSpot && !isRightClick) {
+    if (clickedSpot) {
       return this.openSpotFormation(clickedSpot.id);
     }
 
-    // 4) スポット編成中に空き地面をクリック → 編成完了して時間再開
-    if (this.activeSpotId && !isRightClick) {
+    // 5) スポット編成中に範囲外の空き地面をクリック → 編成完了して時間再開
+    if (this.activeSpotId) {
       this.closeSpotFormation();
       if (this.status === 'playing') this.onToast('▶ 編成完了・戦闘再開！');
       return true;
     }
 
-    // 5) 魔虚羅が降臨中なら空き地面の左クリックでも自由移動！
+    // 6) 魔虚羅が降臨中なら空き地面の左クリックでもマップ全域へ自由移動！
     if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
       return this.commandMahoragaMove(hit.x, hit.z);
+    }
+
+    // 7) それ以外の空き地面クリックは選択解除
+    if (this.selectedIds.size > 0) {
+      this.clearSelection();
+      return true;
     }
     return false;
   }
@@ -2097,10 +2239,18 @@ export class ShadowWatchGame {
       const swarmTag = s.swarmClones
         ? ` [残${s.swarmClones.filter((c) => !c.dead).length}/${s.swarmClones.length}羽]`
         : '';
-      const hgTag = s.onHighGround ? ' [高所+35%]' : s.spec.canUseHighGround ? '（丘・段丘で高所強化）' : s.typeId === 'nue' ? '（クリックで旋回中心移動）' : '';
-      selectedSummary = `選択中: ${s.spec.icon} ${s.spec.name}${swarmTag}${hgTag} — 地面クリックで移動指示`;
+      if (s.isMahoraga) {
+        selectedSummary = '☸️ 魔虚羅 降臨中 — マップ全域どこでもクリックで自由移動！';
+      } else {
+        const sp = s.spotId ? this.getSpot(s.spotId) : null;
+        const moveTxt = sp && sp.moveRadius > 0
+          ? `【${sp.label}・${sp.name}】半径${sp.moveRadius}m内をクリックで位置調整`
+          : '大鳥居の上から雷撃（移動不可）';
+        const hgTag = s.onHighGround ? ' [高所+35%]' : '';
+        selectedSummary = `🎯 ${s.spec.icon} ${s.spec.name}${swarmTag}${hgTag} — ${moveTxt}`;
+      }
     } else if (selected.length > 1) {
-      selectedSummary = `選択中: ${selected.length}体の式神 — 地面クリックで一斉移動`;
+      selectedSummary = `🎯 ${selected.length}体の式神 — 所属神社の範囲内をクリックで位置調整`;
     }
 
     const curStage = STAGES[this.stageIndex] || STAGES[0];
@@ -2125,6 +2275,8 @@ export class ShadowWatchGame {
               typeId: u.typeId,
               name: u.spec.name,
               icon: u.spec.icon,
+              selected: this.selectedIds.has(u.id),
+              canAdjustPos: (sp.moveRadius ?? 0) > 0,
               hp: Math.max(0, Math.round(u.hp)),
               maxHp: u.maxHp,
               refund: Math.round((u.spec.cost || 0) * (u.summonedThisPause ? 1.0 : 0.5)),

@@ -817,6 +817,29 @@ html, body {
   border-color: rgba(124, 224, 255, 0.44);
   background: rgba(24, 34, 58, 0.88);
 }
+.spot-slot-card.adjusting {
+  border-color: #6ef2ff;
+  box-shadow: 0 0 12px rgba(110, 242, 255, 0.35);
+}
+.slot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.slot-move-btn {
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(110, 242, 255, 0.5);
+  background: rgba(22, 62, 84, 0.72);
+  color: #cff8ff;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.slot-move-btn:hover, .slot-move-btn.active {
+  background: rgba(42, 134, 168, 0.95);
+  border-color: #9bf7ff;
+}
 .slot-empty-txt {
   width: 100%;
   text-align: center;

@@ -336,7 +336,7 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 10. Spot Formation Mode freezes battle time completely (for calm camera gesture summoning) & Spot units cannot free-move
+// 10. Spot Formation Mode freezes battle time, allows shrine-bounded adjustment (clamps at 5.4m), & resumes cleanly
 {
   const g = makeGame();
   g.startBattle();
@@ -354,19 +354,24 @@ function check(name, ok, detail = '') {
   const energyFrozen = g.energy === eEnergy0;
   const summonedWhileFrozen = g.summon('dog', true, 'spot_1');
 
-  // Normal Spot unit cannot be free-moved (only Mahoraga can free-move!)
+  // Shrine unit CAN be adjusted inside Spot 1's 5.4m radius, and far clicks clamp cleanly to the 5.4m perimeter!
   const dog = g.units[0];
+  const sp1 = g.getSpot('spot_1');
   g.selectUnit(dog);
-  const normalMoveBlocked = g.commandSelectedUnits(0, 0) === false;
+  const movedInside = g.commandSelectedUnits(sp1.x + 2.5, sp1.z + 1.5);
+  const insideDist = Math.hypot(dog.assignedPos.x - (sp1.x + 2.5), dog.assignedPos.z - (sp1.z + 1.5));
+  const clampedFar = g.commandSelectedUnits(15.0, -15.0);
+  const distFromShrine = Math.hypot(dog.assignedPos.x - sp1.x, dog.assignedPos.z - sp1.z);
+  const boundedOk = movedInside && insideDist < 0.05 && clampedFar && Math.abs(distFromShrine - sp1.moveRadius) < 0.08;
 
   // Closing Spot Formation resumes battle time -> enemy immediately moves again!
   g.closeSpotFormation();
   for (let i = 0; i < 20; i++) g.update(0.05);
   const enemyResumed = Math.hypot(enemy.mesh.position.x - ex0, enemy.mesh.position.z - ez0) > 0.5;
   check(
-    '10. Spot Formation freezes enemy/energy time for calm gesture summoning, blocks non-Mahoraga free-move, & resumes cleanly',
-    enemyFrozen && energyFrozen && summonedWhileFrozen && normalMoveBlocked && enemyResumed,
-    `enemyFrozen=${enemyFrozen}, energyFrozen=${energyFrozen}, summonedWhileFrozen=${summonedWhileFrozen}, normalMoveBlocked=${normalMoveBlocked}, resumed=${enemyResumed}`
+    '10. Spot Formation freezes time, allows shrine-bounded adjustment (clamps at 5.4m), & resumes cleanly',
+    enemyFrozen && energyFrozen && summonedWhileFrozen && boundedOk && enemyResumed,
+    `enemyFrozen=${enemyFrozen}, boundedOk=${boundedOk} (clampedR=${distFromShrine.toFixed(2)}/${sp1.moveRadius}), resumed=${enemyResumed}`
   );
 }
 

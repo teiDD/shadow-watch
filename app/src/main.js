@@ -247,6 +247,7 @@ const game = new ShadowWatchGame({
           const hpLabel = slot.swarmMax
             ? `残${slot.swarmAlive}/${slot.swarmMax}羽`
             : `HP ${slot.hp}/${slot.maxHp}`;
+          card.classList.toggle('adjusting', Boolean(slot.selected));
           card.innerHTML = `
             <div class="slot-info">
               <span class="slot-ico">${slot.icon}</span>
@@ -255,8 +256,18 @@ const game = new ShadowWatchGame({
                 <span class="slot-hp">${hpLabel}</span>
               </div>
             </div>
-            <button type="button" class="slot-remove-btn" title="${slot.isFullRefund ? '編成中につき100%返還' : '解除して50%返還'}">✕ +${slot.refund}</button>
+            <div class="slot-actions">
+              ${slot.canAdjustPos ? `<button type="button" class="slot-move-btn ${slot.selected ? 'active' : ''}" title="選択して神社周りの青い円内をクリックで位置調整">📍</button>` : ''}
+              <button type="button" class="slot-remove-btn" title="${slot.isFullRefund ? '編成中につき100%返還' : '解除して50%返還'}">✕ +${slot.refund}</button>
+            </div>
           `;
+          const mvBtn = card.querySelector('.slot-move-btn');
+          if (mvBtn) {
+            mvBtn.addEventListener('click', () => {
+              if (slot.selected) game.clearSelection();
+              else game.selectUnitById(slot.unitId);
+            });
+          }
           card.querySelector('.slot-remove-btn').addEventListener('click', () => {
             game.removeFromSpot(activeSpot.id, sIdx);
           });
@@ -272,11 +283,15 @@ const game = new ShadowWatchGame({
       });
     }
 
-    // 魔虚羅降臨中のみ自由移動ヒントバーを表示
-    if (snap.mahoragaRemaining > 0) {
+    // 選択中の式神（神社範囲内の位置調整）または魔虚羅降臨中の自由移動ヒントバーを表示
+    if (snap.selectedCount > 0 && snap.selectedSummary) {
       zonePill.classList.remove('hidden');
       zonePill.classList.add('selected');
-      zonePill.textContent = '☸️ 魔虚羅 降臨中 — マップの好きな場所をクリックで自由移動！';
+      zonePill.textContent = snap.selectedSummary;
+    } else if (snap.mahoragaRemaining > 0) {
+      zonePill.classList.remove('hidden');
+      zonePill.classList.add('selected');
+      zonePill.textContent = '☸️ 魔虚羅 降臨中 — マップ全域どこでもクリックで自由移動！';
     } else {
       zonePill.classList.add('hidden');
     }
@@ -615,10 +630,19 @@ window.addEventListener('pointerup', (e) => {
 
   if (mode === 'left' && !ptrDragged) {
     if (!game.mahoragaTargeting) {
-      const pickedSpot = game.pickSpotByScreen(e.clientX, e.clientY, rect);
-      if (pickedSpot) {
-        game.openSpotFormation(pickedSpot.id);
+      // 1) まずクリック位置の式神を判定（式神をクリックすると選択＆所属神社の移動可能範囲円を表示！）
+      const pickedUnit = game.pickUnitByScreen(e.clientX, e.clientY, rect);
+      if (pickedUnit) {
+        game.selectUnit(pickedUnit, ptrShift);
         return;
+      }
+      // 2) 神社式神を選択中でない場合のみ、大鳥居の上など3Dスポット直接クリックを優先
+      if (game.selectedIds.size === 0) {
+        const pickedSpot = game.pickSpotByScreen(e.clientX, e.clientY, rect);
+        if (pickedSpot) {
+          game.openSpotFormation(pickedSpot.id);
+          return;
+        }
       }
     }
     game.handleGroundClick(nx, ny, false);
