@@ -84,12 +84,21 @@ const nextWaveBar = document.getElementById('nextWaveBar');
 const nextWaveTimer = document.getElementById('nextWaveTimer');
 const btnNextWave = document.getElementById('btnNextWave');
 const btnAuto = document.getElementById('btnAuto');
+const autoLabel = document.getElementById('autoLabel');
 const btnCam = document.getElementById('btnCam');
+const camBtnLabel = document.getElementById('camBtnLabel');
+const btnMenu = document.getElementById('btnMenu');
+const menuDrawer = document.getElementById('menuDrawer');
+const btnMenuUnlockAll = document.getElementById('btnMenuUnlockAll');
 const btnGuide = document.getElementById('btnGuide');
 const btnShader = document.getElementById('btnShader');
 const btnMute = document.getElementById('btnMute');
+const muteIco = document.getElementById('muteIco');
+const muteLabel = document.getElementById('muteLabel');
 const btnReset = document.getElementById('btnReset');
 const btnUnlockAll = document.getElementById('btnUnlockAll');
+const btnMahoragaQuick = document.getElementById('btnMahoragaQuick');
+const mahoQuickBadge = document.getElementById('mahoQuickBadge');
 
 const renderPanel = document.getElementById('renderPanel');
 const btnClosePanel = document.getElementById('btnClosePanel');
@@ -125,19 +134,20 @@ const endDesc = document.getElementById('endDesc');
 const btnEndRestart = document.getElementById('btnEndRestart');
 const btnEndUnlockAll = document.getElementById('btnEndUnlockAll');
 
-/* --- 下部極小アイコンドック --- */
+/* --- スポット内埋め込み式神召喚ドック（1〜8、神社クリック時のみ表示！魔虚羅は独立クイックボタン） --- */
 const dock = document.getElementById('shikigamiDock');
 const dockBtns = {};
 
 for (const u of SHIKIGAMI_LIST) {
+  if (u.id === 'mahoraga') continue;
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = `shiki-btn ${u.id === 'mahoraga' ? 'maho-btn' : ''}`;
-  btn.title = `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`;
+  btn.className = 'shiki-btn';
+  btn.title = `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`;
   btn.innerHTML = `
     <span class="shiki-key">${u.key}</span>
     <span class="shiki-icon">${u.icon}</span>
-    <span class="shiki-cost">${u.lifeCost ? '♥-1' : u.cost}</span>
+    <span class="shiki-cost">${u.cost}</span>
   `;
   btn.addEventListener('click', () => game.summon(u.id));
   dock.appendChild(btn);
@@ -193,6 +203,7 @@ const game = new ShadowWatchGame({
     btnPlayPause.classList.toggle('active', isRunning);
 
     btnAuto.classList.toggle('active', snap.autoPlay);
+    if (autoLabel) autoLabel.textContent = `オート指揮：${snap.autoPlay ? 'ON' : 'OFF'}`;
 
     // 5つの召喚拠点バーを描画（3小社＋水たまり[蝦蟇専用]＋大鳥居上[鵺専用]）
     const spots = snap.spots || [];
@@ -299,40 +310,54 @@ const game = new ShadowWatchGame({
       mahoBanner.classList.add('hidden');
     }
 
-    // 段階解放 + 全体上限(9体) + 選択中スポット満員/専用制限 + 呪力（魔虚羅は別枠・ライフ2以上）
+    // 段階解放 + 全体上限(9体) + 選択中スポット満員/専用フィルタ + 呪力
     const unlockedSet = new Set(snap.unlockedIds || ['dog']);
     const globalFull = Boolean(snap.maxUnits && snap.activeUnits >= snap.maxUnits);
     const activeSpotFull = activeSpot ? activeSpot.filled >= activeSpot.max : globalFull;
     for (const u of SHIKIGAMI_LIST) {
+      if (u.id === 'mahoraga') continue;
       const entry = dockBtns[u.id];
       const unlocked = unlockedSet.has(u.id);
-      const restrictedOut = !u.lifeCost && Boolean(activeSpot?.allowedIds && !activeSpot.allowedIds.includes(u.id));
-      const dedicatedMatch = !u.lifeCost && Boolean(activeSpot?.allowedIds && activeSpot.allowedIds.includes(u.id) && !activeSpotFull && !globalFull);
-      const capBlocked = !u.lifeCost && (globalFull || activeSpotFull || restrictedOut);
-      const affordable = u.lifeCost
-        ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
-        : !capBlocked && snap.energy >= u.cost;
+      const restrictedOut = Boolean(activeSpot?.allowedIds && !activeSpot.allowedIds.includes(u.id));
+      const dedicatedMatch = Boolean(activeSpot?.allowedIds && activeSpot.allowedIds.includes(u.id) && !activeSpotFull && !globalFull);
+      const capBlocked = globalFull || activeSpotFull || restrictedOut;
+      const affordable = !capBlocked && snap.energy >= u.cost;
+      // 専用スポット（水たまり＝蝦蟇 / 大鳥居＝鵺）では対象式神のみ表示してスッキリ！
+      entry.btn.classList.toggle('spot-hidden', restrictedOut);
       entry.btn.classList.toggle('locked', !unlocked);
       entry.btn.classList.toggle('disabled', !unlocked || !affordable);
       entry.btn.classList.toggle('spot-match', unlocked && dedicatedMatch && snap.energy >= u.cost);
-      entry.costEl.textContent = unlocked ? (u.lifeCost ? '♥-1' : String(u.cost)) : '🔒';
+      entry.costEl.textContent = unlocked ? String(u.cost) : '🔒';
       entry.btn.title = unlocked
-        ? restrictedOut
-          ? `⚠️ 【${activeSpot.name}】は専用スポットのため ${u.name} は配置できません`
-          : globalFull && !u.lifeCost
-            ? `⚠️ 全体上限（${snap.activeUnits}/${snap.maxUnits}）— いずれかの陣で ✕ 解除して枠を空けてください`
-            : activeSpotFull && !u.lifeCost
-              ? `⚠️ この陣は満員（${activeSpot.filled}/${activeSpot.max}）— 枠の ✕ で入れ替えるか別スポットを選択`
-              : u.lifeCost
-                ? `[${u.key}] ${u.name}（ライフ-1）— クリック後、マップで降臨地点を選択＆10秒間自由移動！`
-                : `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`
-        : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放（図鑑から全解放も可）`;
+        ? globalFull
+          ? `⚠️ 全体上限（${snap.activeUnits}/${snap.maxUnits}）`
+          : activeSpotFull
+            ? `⚠️ この陣は満員（${activeSpot.filled}/${activeSpot.max}）`
+            : `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`
+        : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放`;
+    }
+
+    // 魔虚羅クイックボタン（スポット不要・いつでも降臨地点選択可）
+    if (btnMahoragaQuick) {
+      const mahoUnlocked = unlockedSet.has('mahoraga');
+      const mahoReady = mahoUnlocked && snap.lives >= 2 && snap.mahoragaRemaining <= 0;
+      btnMahoragaQuick.classList.toggle('locked', !mahoUnlocked);
+      btnMahoragaQuick.classList.toggle('disabled', !mahoReady);
+      if (mahoQuickBadge) {
+        mahoQuickBadge.textContent = !mahoUnlocked ? '🔒' : snap.mahoragaRemaining > 0 ? `${snap.mahoragaRemaining.toFixed(0)}s` : '♥-1';
+      }
     }
 
     const allUnlocked = unlockedSet.size >= SHIKIGAMI_LIST.length;
     if (btnUnlockAll) {
       btnUnlockAll.textContent = allUnlocked ? '✅ 全式神解放済' : '🔓 全式神解放';
       btnUnlockAll.disabled = allUnlocked;
+    }
+    if (btnMenuUnlockAll) {
+      btnMenuUnlockAll.disabled = allUnlocked;
+      btnMenuUnlockAll.innerHTML = allUnlocked
+        ? '<span>✅</span><span>全9式神 解放済</span>'
+        : '<span>🔓</span><span>全9式神を解放</span>';
     }
 
     if (snap.status === 'victory' || snap.status === 'defeat') {
@@ -348,7 +373,21 @@ const game = new ShadowWatchGame({
   },
 });
 
-/* --- 上部アイコンツールバー操作 --- */
+/* --- メニュー開閉＆上部操作 --- */
+function setMenuOpen(open) {
+  menuDrawer.classList.toggle('hidden', !open);
+  btnMenu.classList.toggle('active', open);
+}
+btnMenu.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setMenuOpen(menuDrawer.classList.contains('hidden'));
+});
+window.addEventListener('click', (e) => {
+  if (!menuDrawer.classList.contains('hidden') && !menuDrawer.contains(e.target) && !btnMenu.contains(e.target)) {
+    setMenuOpen(false);
+  }
+});
+
 btnPlayPause.addEventListener('click', () => game.togglePause());
 btnStartWave.addEventListener('click', () => game.startBattle());
 btnNextWave.addEventListener('click', () => game.callNextWaveEarly());
@@ -356,24 +395,33 @@ btnCloseSpotTray.addEventListener('click', () => {
   game.closeSpotFormation();
 });
 btnCancelMahoTarget.addEventListener('click', () => game.cancelMahoragaDrop());
+btnMahoragaQuick.addEventListener('click', () => game.summon('mahoraga'));
 
 btnAuto.addEventListener('click', () => {
   game.autoPlay = !game.autoPlay;
   if (game.autoPlay && game.status === 'ready') game.startBattle();
-  pushToast(game.autoPlay ? '🤖 オート指揮 ON' : '✋ 手動RTS指揮へ切替');
+  pushToast(game.autoPlay ? '🤖 オート指揮 ON' : '✋ 手動指揮へ切替');
   game._emitUI();
 });
 
 btnMute.addEventListener('click', () => {
   sound.muted = !sound.muted;
-  btnMute.textContent = sound.muted ? '🔇' : '🔊';
+  if (muteIco) muteIco.textContent = sound.muted ? '🔇' : '🔊';
+  if (muteLabel) muteLabel.textContent = `効果音：${sound.muted ? 'OFF' : 'ON'}`;
   btnMute.classList.toggle('active', !sound.muted);
 });
 
-btnReset.addEventListener('click', () => game.reset());
+btnReset.addEventListener('click', () => {
+  setMenuOpen(false);
+  game.reset();
+});
 btnEndRestart.addEventListener('click', () => game.reset());
 btnEndUnlockAll.addEventListener('click', () => game.reset({ unlockAll: true }));
 btnUnlockAll.addEventListener('click', () => game.unlockAllShikigami());
+btnMenuUnlockAll.addEventListener('click', () => {
+  game.unlockAllShikigami();
+  setMenuOpen(false);
+});
 
 /* --- 別窓図鑑モーダル（式神＆手印 / 呪霊図鑑） --- */
 const guideMeterMap = {};
@@ -442,6 +490,7 @@ for (const e of ENEMY_LIST) {
 }
 
 function setGuideOpen(open) {
+  if (open) setMenuOpen(false);
   gestureGuideModal.classList.toggle('hidden', !open);
   btnGuide.classList.toggle('active', open);
 }
@@ -473,14 +522,16 @@ btnCam.addEventListener('click', async () => {
   if (hands.active) {
     hands.stop();
     btnCam.classList.remove('active');
+    if (camBtnLabel) camBtnLabel.textContent = '手印カメラ';
     pipPanel.classList.add('hidden');
     pushToast('📷 カメラ手印 OFF');
   } else {
     pushToast('📷 カメラ起動中…');
     const ok = await hands.start();
     btnCam.classList.toggle('active', ok);
+    if (camBtnLabel) camBtnLabel.textContent = ok ? '手印 ON' : '手印カメラ';
     pipPanel.classList.toggle('hidden', !ok);
-    if (!ok) pushToast('カメラを利用できませんでした（1〜9キー／下部アイコンで召喚可能）');
+    if (!ok) pushToast('カメラを利用できませんでした（1〜9キー／神社メニューで召喚可能）');
   }
 });
 
@@ -492,6 +543,7 @@ const btnPresetLight = document.getElementById('btnPresetLight');
 const btnPresetFull = document.getElementById('btnPresetFull');
 
 function setShaderDrawerOpen(open) {
+  if (open) setMenuOpen(false);
   renderPanel.classList.toggle('hidden', !open);
   btnShader.classList.toggle('active', open);
 }
@@ -687,7 +739,9 @@ window.addEventListener('keydown', (e) => {
   keysHeld.add(lower);
 
   if (e.key === 'Escape') {
-    if (game.mahoragaTargeting) {
+    if (!menuDrawer.classList.contains('hidden')) {
+      setMenuOpen(false);
+    } else if (game.mahoragaTargeting) {
       game.cancelMahoragaDrop();
     } else if (game.activeSpotId) {
       game.closeSpotFormation();

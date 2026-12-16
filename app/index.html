@@ -27,23 +27,44 @@
     <span class="meta-chip" title="祓除した呪霊数">祓 <strong id="killsVal">0</strong></span>
   </header>
 
-  <!-- Top-Right: Compact Icon-Only Toolbar -->
+  <!-- Top-Right: Streamlined Play + Hero Camera Button + Menu Popover -->
   <nav class="hud-bar-right" aria-label="コントロール">
     <button id="btnPlayPause" class="tool-btn primary" type="button" title="開戦 / 一時停止 (Space)">▶</button>
-    <button id="btnCam" class="tool-btn" type="button" title="カメラ手印 ON/OFF">📷</button>
-    <button id="btnGuide" class="tool-btn" type="button" title="式神・手印・呪霊図鑑 (H)">📖</button>
-    <button id="btnShader" class="tool-btn" type="button" title="描画レイヤー比較 (R / 0で即RAW比較)">🎨</button>
-    <button id="btnAuto" class="tool-btn" type="button" title="オート指揮 ON/OFF">🤖</button>
-    <button id="btnMute" class="tool-btn" type="button" title="効果音 ON/OFF">🔊</button>
-    <button id="btnReset" class="tool-btn" type="button" title="最初からやり直す">🔄</button>
+    <button id="btnCam" class="cam-hero-btn" type="button" title="Webカメラで手印召喚 ON/OFF">
+      <span class="cam-dot"></span>
+      <span class="cam-ico">📷</span>
+      <span id="camBtnLabel">手印カメラ</span>
+    </button>
+    <button id="btnMenu" class="menu-trigger-btn" type="button" title="メニュー（図鑑・遊び方・設定）">☰ メニュー</button>
   </nav>
+
+  <!-- Dropdown Menu: Codex, How-to-Play, Shader, Auto, Mute, Reset -->
+  <aside id="menuDrawer" class="menu-drawer hidden" aria-label="メニュー">
+    <div class="menu-actions">
+      <button id="btnGuide" class="menu-item" type="button"><span>📖</span><span>式神・敵図鑑</span><kbd>H</kbd></button>
+      <button id="btnMenuUnlockAll" class="menu-item accent" type="button"><span>🔓</span><span>全9式神を解放</span></button>
+      <button id="btnShader" class="menu-item" type="button"><span>🎨</span><span>描画シェーダー比較</span><kbd>R</kbd></button>
+      <button id="btnAuto" class="menu-item" type="button"><span>🤖</span><span id="autoLabel">オート指揮：OFF</span></button>
+      <button id="btnMute" class="menu-item" type="button"><span id="muteIco">🔊</span><span id="muteLabel">効果音：ON</span></button>
+      <button id="btnReset" class="menu-item danger" type="button"><span>🔄</span><span>最初からやり直す</span></button>
+    </div>
+    <div class="menu-howto">
+      <div class="menu-howto-title">遊び方</div>
+      <ul>
+        <li>神社・水たまり(🐸)・大鳥居(🦉)をクリックして式神召喚（計9体まで）</li>
+        <li>左クリック／ドラッグ枠で式神選択 → 神社周辺へ位置調整</li>
+        <li>☸️魔虚羅は降臨先をクリック選択＆マップ全域を自由移動</li>
+        <li><code>WASD</code> / 右ドラッグで視点移動・<code>Space</code> で一時停止</li>
+      </ul>
+    </div>
+  </aside>
 
   <div id="selectBox" class="select-box hidden"></div>
 
-  <!-- Center-Top: Ready Start Pill, Next-Wave Early Bonus Bar, Mahoraga Targeting & Active Timer -->
+  <!-- Center-Top: Minimal Ready Start Pill, Next-Wave Early Bonus Bar, Mahoraga Targeting & Active Timer -->
   <div id="readyPill" class="ready-pill">
     <button id="btnStartWave" class="start-btn" type="button">▶ 開戦 <kbd>Space</kbd></button>
-    <span class="ready-hint">3小社(各3体)・蓮の水たまり(🐸蝦蟇)・大鳥居上(🦉鵺)に計9体編成 · クリック／ドラッグ枠で式神選択＆神社周辺(5.4m)移動調整 · 魔虚羅のみ全域自由移動</span>
+    <span class="ready-hint">神社をクリックして式神を召喚</span>
   </div>
 
   <div id="mahoragaTargetBanner" class="maho-target-banner hidden">
@@ -99,23 +120,31 @@
     </div>
   </section>
 
-  <!-- Bottom-Center: Spot Formation Tray (Time-Freeze) + 3-Spot Selector Bar + Shikigami Dock -->
+  <!-- Bottom-Center: On-Demand Spot Formation Tray (with embedded Shikigami Dock) + Compact Spot Bar -->
   <footer class="dock-wrap">
+    <div id="zonePill" class="zone-pill hidden"></div>
+
     <div id="spotFormationTray" class="spot-tray hidden">
       <div class="spot-tray-head">
         <div class="spot-tray-title">
           <span class="freeze-badge">⛩️ 陣編成</span>
           <strong id="spotTrayName">壱・水神の小社</strong>
-          <span id="spotTrayHint" class="spot-tray-hint">遣水・木橋前</span>
+          <span id="spotTrayHint" class="spot-tray-hint"></span>
         </div>
-        <button id="btnCloseSpotTray" class="spot-done-btn" type="button">✕ 閉じる <kbd>Esc</kbd></button>
+        <button id="btnCloseSpotTray" class="spot-done-btn" type="button">✕ <kbd>Esc</kbd></button>
       </div>
       <div id="spotSlotList" class="spot-slot-list"></div>
+      <div id="shikigamiDock" class="shikigami-dock spot-embedded-dock" role="toolbar" aria-label="式神召喚"></div>
     </div>
 
-    <div id="spotBar" class="spot-bar" role="group" aria-label="式神配置スポット"></div>
-    <div id="zonePill" class="zone-pill hidden"></div>
-    <div id="shikigamiDock" class="shikigami-dock" role="toolbar" aria-label="式神召喚"></div>
+    <div class="bottom-strip">
+      <div id="spotBar" class="spot-bar" role="group" aria-label="式神配置スポット"></div>
+      <button id="btnMahoragaQuick" class="maho-quick-btn locked" type="button" title="魔虚羅（ライフ-1）降臨地点を選択して召喚">
+        <span class="spot-key">9</span>
+        <span>☸️ 魔虚羅</span>
+        <span id="mahoQuickBadge" class="spot-count">🔒</span>
+      </button>
+    </div>
   </footer>
 
   <!-- Separate Codex Modal: Shikigami Roles / Hand Signs / Enemy Archetypes (📖 or H) -->
@@ -129,7 +158,7 @@
         </div>
         <button id="btnCloseGuide" class="mini-close" type="button" title="閉じる (H / Esc)">✕</button>
       </div>
-      <p id="guideSub" class="guide-sub">3小社(各3体)・蓮の水たまり(🐸蝦蟇)・大鳥居上(🦉鵺)に最大9体編成 · 左クリック／ドラッグ枠で式神選択 → 神社周辺(5.4m)へ位置調整 · 魔虚羅(9)のみ全域自由移動</p>
+      <p id="guideSub" class="guide-sub">3小社(各3体)・水たまり(🐸)・大鳥居(🦉)で計9体編成</p>
       <div id="guideGrid" class="guide-grid"></div>
       <div id="enemyGrid" class="guide-grid hidden"></div>
     </div>
