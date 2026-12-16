@@ -88,8 +88,7 @@ export class ShadowWatchGame {
   reset(options = {}) {
     const { unlockAll = false } = options;
     for (const u of this.units) {
-      if (u.orbitRing) this.vfx.removeOrbitRing(u.orbitRing);
-      this.scene.remove(u.mesh);
+      this._cleanupUnitMeshes(u);
     }
     for (const e of this.enemies) this.scene.remove(e.mesh);
     this.units = [];
@@ -170,6 +169,19 @@ export class ShadowWatchGame {
     return Math.round(base + ratio * span);
   }
 
+  _cleanupUnitMeshes(u) {
+    if (u.orbitRing) {
+      this.vfx.removeOrbitRing(u.orbitRing);
+      u.orbitRing = null;
+    }
+    if (u.swarmClones) {
+      for (const c of u.swarmClones) {
+        if (c.mesh) this.scene.remove(c.mesh);
+      }
+    }
+    if (u.mesh) this.scene.remove(u.mesh);
+  }
+
   dismissSelectedUnits() {
     const selected = this.getSelectedUnits().filter((u) => !u.isMahoraga);
     if (selected.length === 0) return 0;
@@ -177,12 +189,8 @@ export class ShadowWatchGame {
     for (const u of selected) {
       u.dead = true;
       this.selectedIds.delete(u.id);
-      if (u.orbitRing) {
-        this.vfx.removeOrbitRing(u.orbitRing);
-        u.orbitRing = null;
-      }
       this.vfx.spawnShadowSummon(u.mesh.position, false);
-      this.scene.remove(u.mesh);
+      this._cleanupUnitMeshes(u);
       refunded += Math.round((u.spec.cost || 0) * 0.3);
     }
     this.units = this.units.filter((u) => !u.dead);
@@ -386,10 +394,9 @@ export class ShadowWatchGame {
     let best = null;
     let bestDist = 34; // Generous 34px click radius so selecting moving/flying units feels effortless
     const v = new THREE.Vector3();
-    for (const u of this.units) {
-      if (u.dead) continue;
-      v.copy(u.mesh.position);
-      v.y += u.spec.flying ? 1.5 : 0.75;
+    const checkPos = (pos, yOff, u) => {
+      v.copy(pos);
+      v.y += yOff;
       v.project(this.camera);
       const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
       const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
@@ -397,6 +404,15 @@ export class ShadowWatchGame {
       if (d < bestDist) {
         bestDist = d;
         best = u;
+      }
+    };
+    for (const u of this.units) {
+      if (u.dead) continue;
+      checkPos(u.mesh.position, u.spec.flying ? 1.5 : 0.75, u);
+      if (u.swarmClones) {
+        for (const c of u.swarmClones) {
+          if (!c.dead) checkPos(c.mesh.position, 0.45, u);
+        }
       }
     }
     return best;
@@ -409,15 +425,22 @@ export class ShadowWatchGame {
     const maxY = Math.max(y0, y1);
     if (!additive) this.selectedIds.clear();
     const v = new THREE.Vector3();
-    let count = 0;
-    for (const u of this.units) {
-      if (u.dead) continue;
-      v.copy(u.mesh.position);
-      v.y += u.spec.flying ? 1.4 : 0.65;
+    const inRect = (pos, yOff) => {
+      v.copy(pos);
+      v.y += yOff;
       v.project(this.camera);
       const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
       const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
-      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+      return sx >= minX && sx <= maxX && sy >= minY && sy <= maxY;
+    };
+    let count = 0;
+    for (const u of this.units) {
+      if (u.dead) continue;
+      let hit = inRect(u.mesh.position, u.spec.flying ? 1.4 : 0.65);
+      if (!hit && u.swarmClones) {
+        hit = u.swarmClones.some((c) => !c.dead && inRect(c.mesh.position, 0.45));
+      }
+      if (hit) {
         this.selectedIds.add(u.id);
         count++;
       }
@@ -600,12 +623,63 @@ export class ShadowWatchGame {
     }
 
     this.energy -= spec.cost;
-    const mesh = createShikigamiModel(typeId);
-    mesh.position.copy(spawnPos);
-    mesh.lookAt(this.rallyPoint.x, spawnPos.y, this.rallyPoint.z);
+    let mesh;
+    let swarmClones = null;
 
-    const hpBar = createHpBar(0.95, typeId === 'nue' ? 2.45 : 1.75, 0x56f0a5);
-    const selectRing = this.vfx.createSelectionRing(typeId === 'elephant' ? 1.25 : 0.95);
+    if (spec.isSwarmUnit) {
+      // 脱兎（群れ）：1操作単位のアンカー＋独立分散する8羽の小型3D脱兎クローン群！
+      mesh = new THREE.Group();
+      mesh.userData = { type: 'rabbit_swarm_anchor' };
+      const shadowDisk = new THREE.Mesh(
+        new THREE.RingGeometry(0.75, 1.05, 22),
+        new THREE.MeshBasicMaterial({
+          color: 0x99d6ff,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      shadowDisk.rotation.x = -Math.PI / 2;
+      shadowDisk.position.y = 0.04;
+      mesh.add(shadowDisk);
+      mesh.position.copy(spawnPos);
+
+      const count = spec.swarmCount || 8;
+      const cHp = spec.cloneHp || 24;
+      swarmClones = [];
+      for (let i = 0; i < count; i++) {
+        const cMesh = createShikigamiModel('rabbit');
+        cMesh.userData.enemyScale = 0.64; // 小柄で機敏な群れサイズ
+        const ang = (i / count) * Math.PI * 2;
+        const rad = i === 0 ? 0.2 : 0.55 + (i % 2) * 0.32;
+        const cx = spawnPos.x + Math.cos(ang) * rad;
+        const cz = spawnPos.z + Math.sin(ang) * rad;
+        cMesh.position.set(cx, this.diorama.getGroundY(cx, cz) + 0.04, cz);
+        cMesh.lookAt(this.rallyPoint.x, cMesh.position.y, this.rallyPoint.z);
+        this.scene.add(cMesh);
+        swarmClones.push({
+          mesh: cMesh,
+          hp: cHp,
+          maxHp: cHp,
+          dead: false,
+          hitFlash: 0,
+          attackAnim: 0,
+          cooldown: 0.35 + (i % 4) * 0.22,
+          hopPhase: i * 0.85,
+          orbitAngle: ang,
+          formationR: rad,
+          assignedEnemy: null,
+        });
+      }
+    } else {
+      mesh = createShikigamiModel(typeId);
+      mesh.position.copy(spawnPos);
+      mesh.lookAt(this.rallyPoint.x, spawnPos.y, this.rallyPoint.z);
+    }
+
+    const hpBar = createHpBar(spec.isSwarmUnit ? 1.1 : 0.95, typeId === 'nue' ? 2.45 : spec.isSwarmUnit ? 1.5 : 1.75, 0x56f0a5);
+    const selectRing = this.vfx.createSelectionRing(typeId === 'elephant' || spec.isSwarmUnit ? 1.3 : 0.95);
     mesh.add(hpBar.group, selectRing);
     this.scene.add(mesh);
 
@@ -664,6 +738,7 @@ export class ShadowWatchGame {
       prevMoveDir: null,
       rippleTimer: 0,
       inWater: false,
+      swarmClones,
     };
 
     this.units.push(newUnit);
@@ -680,6 +755,8 @@ export class ShadowWatchGame {
 
     if (typeId === 'elephant') {
       this.onToast('🐘 満象が参道沿いに自動出撃！（クリックで丘の上などへ個別配置も可）');
+    } else if (typeId === 'rabbit') {
+      this.onToast(`🐇 脱兎の群れ（${spec.swarmCount}羽）が出撃！敵と遭遇すると各敵へ分散して攻撃を受け止めます（範囲攻撃に注意）`);
     } else if (typeId === 'toad') {
       this.onToast('🐸 蝦蟇が参道沿いに自動出撃！（クリックで水たまり・渓流へ個別配置も可）');
     } else if (typeId === 'nue') {
@@ -799,23 +876,46 @@ export class ShadowWatchGame {
     enemy.mesh.position.y = this.diorama.getGroundY(enemy.mesh.position.x, enemy.mesh.position.z) + 0.04;
   }
 
+  _damageSwarmClone(unit, clone, dmg) {
+    if (unit.dead || !clone || clone.dead) return;
+    clone.hp -= dmg;
+    clone.hitFlash = 1.0;
+    unit.hitFlash = 0.85;
+    if (clone.hp <= 0 && !clone.dead) {
+      clone.dead = true;
+      clone.hp = 0;
+      this.vfx.spawnRabbitTaunt(clone.mesh.position);
+      this.scene.remove(clone.mesh);
+    }
+    const alive = unit.swarmClones.filter((c) => !c.dead);
+    unit.hp = alive.reduce((sum, c) => sum + c.hp, 0);
+    if (alive.length === 0 && !unit.dead) {
+      unit.dead = true;
+      this.selectedIds.delete(unit.id);
+      this._cleanupUnitMeshes(unit);
+      this.sound.playUnitDown();
+      this.onToast(`💀 ${unit.spec.name} が全滅し影へ還った！`);
+    }
+  }
+
   _damageUnit(unit, dmg) {
     if (unit.dead || unit.spec.invulnerable) return;
+    if (unit.swarmClones) {
+      const alive = unit.swarmClones.find((c) => !c.dead);
+      if (alive) this._damageSwarmClone(unit, alive, dmg);
+      return;
+    }
     unit.hp -= dmg;
     unit.hitFlash = 1.0;
     if (unit.hp <= 0 && !unit.dead) {
       unit.dead = true;
       this.selectedIds.delete(unit.id);
-      if (unit.orbitRing) {
-        this.vfx.removeOrbitRing(unit.orbitRing);
-        unit.orbitRing = null;
-      }
+      this._cleanupUnitMeshes(unit);
       if (unit.isMahoraga && this.mahoragaUnit === unit) {
         this.mahoragaUnit = null;
         this._refreshMood();
       }
       this.sound.playUnitDown();
-      this.scene.remove(unit.mesh);
       this.onToast(`💀 ${unit.spec.name} が影へ還った！`);
     }
   }
@@ -1193,7 +1293,18 @@ export class ShadowWatchGame {
               this.vfx.spawnHealPulse(u.mesh.position, effRange * 0.78);
               this.sound.playAttack('deer');
               for (const ally of inHealRange) {
-                ally.hp = Math.min(ally.maxHp, ally.hp + u.spec.healAmount);
+                if (ally.swarmClones) {
+                  let total = 0;
+                  for (const c of ally.swarmClones) {
+                    if (!c.dead) {
+                      c.hp = Math.min(c.maxHp, c.hp + u.spec.healAmount);
+                      total += c.hp;
+                    }
+                  }
+                  ally.hp = total;
+                } else {
+                  ally.hp = Math.min(ally.maxHp, ally.hp + u.spec.healAmount);
+                }
               }
             }
           } else if (u.autoRoadPatrol && !u.manualPositioned) {
@@ -1208,8 +1319,11 @@ export class ShadowWatchGame {
             this._moveUnitToward(u, u.assignedPos, 0.45, dt);
           }
         }
+      } else if (u.swarmClones) {
+        // 脱兎（群れ）：1操作単位として行軍し、敵と遭遇したら各敵へ自動分散して複数体の攻撃を一時的に肩代わり！
+        this._updateRabbitSwarm(u, aliveEnemies, leadEnemy, roadWps, dt);
       } else {
-        // 地上戦闘式神（玉犬・蝦蟇・脱兎・満象・大蛇・貫牛）
+        // 地上戦闘式神（玉犬・蝦蟇・満象・大蛇・貫牛）
         const distToAssigned = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
         if (u.moveOrderActive && distToAssigned <= 0.75) {
           u.moveOrderActive = false;
@@ -1308,13 +1422,15 @@ export class ShadowWatchGame {
         }
       }
 
-      animateShikigami(u.mesh, dt, this.elapsed, {
-        attackAnim: u.attackAnim,
-        summonProgress: u.summonProgress,
-        hitFlash: u.hitFlash,
-        restraining: Boolean(u.restrainedTarget && !u.restrainedTarget.dead),
-        targetDist: u.targetDist,
-      });
+      if (!u.swarmClones) {
+        animateShikigami(u.mesh, dt, this.elapsed, {
+          attackAnim: u.attackAnim,
+          summonProgress: u.summonProgress,
+          hitFlash: u.hitFlash,
+          restraining: Boolean(u.restrainedTarget && !u.restrainedTarget.dead),
+          targetDist: u.targetDist,
+        });
+      }
 
       if (u.hpBar && !u.dead) {
         const ratio = Math.max(0.001, u.hp / u.maxHp);
@@ -1355,28 +1471,42 @@ export class ShadowWatchGame {
         }
       }
 
-      let targetUnit = null;
+      let targetHit = null;
       if (!e.spec.ignoreUnits) {
-        const candidates = this.units.filter((u) => {
-          if (u.dead || u.spec.invulnerable) return false;
-          if (u.spec.flying && !e.spec.canHitFlying) return false;
-          if (u.onHighGround && !e.spec.canHitHighGround) return false; // 高台の式神は近接敵から安全！
-          return (
-            Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <=
-            e.spec.attackRange
-          );
-        });
+        const candidates = [];
+        for (const u of this.units) {
+          if (u.dead || u.spec.invulnerable) continue;
+          if (u.spec.flying && !e.spec.canHitFlying) continue;
+          if (u.onHighGround && !e.spec.canHitHighGround) continue; // 高台の式神は近接敵から安全！
+          if (u.swarmClones) {
+            let bestClone = null;
+            let bestDist = Infinity;
+            for (const c of u.swarmClones) {
+              if (c.dead) continue;
+              const d = Math.hypot(c.mesh.position.x - e.mesh.position.x, c.mesh.position.z - e.mesh.position.z);
+              if (d <= e.spec.attackRange + 0.35 && d < bestDist) {
+                bestDist = d;
+                bestClone = c;
+              }
+            }
+            if (bestClone) {
+              candidates.push({ unit: u, clone: bestClone, pos: bestClone.mesh.position, dist: bestDist });
+            }
+          } else {
+            const d = Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z);
+            if (d <= e.spec.attackRange) {
+              candidates.push({ unit: u, clone: null, pos: u.mesh.position, dist: d });
+            }
+          }
+        }
         if (candidates.length > 0) {
           candidates.sort((a, b) => {
-            const pa = (a.spec.taunt ? -14 : 0) + (e.spec.preferFlying && a.spec.flying ? -26 : 0);
-            const pb = (b.spec.taunt ? -14 : 0) + (e.spec.preferFlying && b.spec.flying ? -26 : 0);
+            const pa = (a.unit.spec.taunt ? -18 : 0) + (e.spec.preferFlying && a.unit.spec.flying ? -26 : 0);
+            const pb = (b.unit.spec.taunt ? -18 : 0) + (e.spec.preferFlying && b.unit.spec.flying ? -26 : 0);
             if (pa !== pb) return pa - pb;
-            return (
-              Math.hypot(a.mesh.position.x - e.mesh.position.x, a.mesh.position.z - e.mesh.position.z) -
-              Math.hypot(b.mesh.position.x - e.mesh.position.x, b.mesh.position.z - e.mesh.position.z)
-            );
+            return a.dist - b.dist;
           });
-          targetUnit = candidates[0];
+          targetHit = candidates[0];
         }
       }
 
@@ -1387,29 +1517,37 @@ export class ShadowWatchGame {
         moveMult = 0.42;
       }
 
-      if (targetUnit) {
-        e.mesh.lookAt(targetUnit.mesh.position.x, e.mesh.position.y, targetUnit.mesh.position.z);
+      if (targetHit) {
+        const tPos = targetHit.pos;
+        e.mesh.lookAt(tPos.x, e.mesh.position.y, tPos.z);
         if (e.cooldown <= 0) {
           e.cooldown = e.spec.attackCooldown;
           e.attackAnim = 1.0;
           if (e.spec.isRanged && !e.spec.aoeRadius) {
-            this.vfx.spawnCurseBolt(e.mesh.position, targetUnit.mesh.position);
-            this._damageUnit(targetUnit, e.spec.damage);
+            this.vfx.spawnCurseBolt(e.mesh.position, tPos);
+            if (targetHit.clone) this._damageSwarmClone(targetHit.unit, targetHit.clone, e.spec.damage);
+            else this._damageUnit(targetHit.unit, e.spec.damage);
           } else if (e.spec.aoeRadius) {
             if (e.spec.isBoss) this.vfx.addShake(0.16);
-            if (e.spec.isRanged) this.vfx.spawnCurseBolt(e.mesh.position, targetUnit.mesh.position);
+            if (e.spec.isRanged) this.vfx.spawnCurseBolt(e.mesh.position, tPos);
+            const impX = tPos.x;
+            const impZ = tPos.z;
             for (const u of this.units) {
-              if (
-                !u.dead &&
-                !u.spec.invulnerable &&
-                Math.hypot(u.mesh.position.x - targetUnit.mesh.position.x, u.mesh.position.z - targetUnit.mesh.position.z) <=
-                  e.spec.aoeRadius
-              ) {
+              if (u.dead || u.spec.invulnerable) continue;
+              if (u.swarmClones) {
+                // 範囲攻撃は射程内の低HP脱兎クローンすべてに直撃 → 群れごと一掃される弱点！
+                for (const c of u.swarmClones) {
+                  if (!c.dead && Math.hypot(c.mesh.position.x - impX, c.mesh.position.z - impZ) <= e.spec.aoeRadius) {
+                    this._damageSwarmClone(u, c, e.spec.damage);
+                  }
+                }
+              } else if (Math.hypot(u.mesh.position.x - impX, u.mesh.position.z - impZ) <= e.spec.aoeRadius) {
                 this._damageUnit(u, e.spec.damage);
               }
             }
           } else {
-            this._damageUnit(targetUnit, e.spec.damage);
+            if (targetHit.clone) this._damageSwarmClone(targetHit.unit, targetHit.clone, e.spec.damage);
+            else this._damageUnit(targetHit.unit, e.spec.damage);
           }
         }
         if (!e.spec.isRanged || e.spec.isBoss) {
@@ -1470,6 +1608,133 @@ export class ShadowWatchGame {
     this._emitUI();
   }
 
+  _updateRabbitSwarm(u, aliveEnemies, leadEnemy, roadWps, dt) {
+    const aliveClones = u.swarmClones.filter((c) => !c.dead);
+    if (aliveClones.length === 0) {
+      if (!u.dead) {
+        u.dead = true;
+        this.selectedIds.delete(u.id);
+        this._cleanupUnitMeshes(u);
+      }
+      return;
+    }
+
+    // 1) 単一操作単位としての群れアンカー移動（参道自動行軍 or プレイヤー移動命令）
+    const distToAssigned = Math.hypot(u.assignedPos.x - u.mesh.position.x, u.assignedPos.z - u.mesh.position.z);
+    if (u.moveOrderActive && distToAssigned <= 0.75) {
+      u.moveOrderActive = false;
+    }
+
+    const disperseR = u.spec.disperseRange || 8.8;
+    const anchorRef = u.manualPositioned && !u.moveOrderActive ? u.assignedPos : u.mesh.position;
+    const nearbyEnemies = aliveEnemies
+      .filter(
+        (e) =>
+          !e.dead &&
+          !e.spec.ignoreUnits &&
+          Math.hypot(e.mesh.position.x - anchorRef.x, e.mesh.position.z - anchorRef.z) <= disperseR
+      )
+      .sort((a, b) => b.wpIndex - a.wpIndex);
+
+    if (u.moveOrderActive) {
+      this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+    } else if (u.autoRoadPatrol && !u.manualPositioned) {
+      if (nearbyEnemies.length > 0) {
+        // 遭遇した敵集団の中央付近にアンカーを寄せて群れを広く分散させる
+        let cx = 0;
+        let cz = 0;
+        for (const e of nearbyEnemies) {
+          cx += e.mesh.position.x;
+          cz += e.mesh.position.z;
+        }
+        cx /= nearbyEnemies.length;
+        cz /= nearbyEnemies.length;
+        this._moveUnitToward(u, new THREE.Vector3(cx, this.diorama.getGroundY(cx, cz), cz), 1.4, dt);
+      } else {
+        const goalWp = leadEnemy ? Math.max(0, Math.min(roadWps.length - 1, leadEnemy.wpIndex - 1)) : 3;
+        const curIdx = Math.max(0, Math.min(roadWps.length - 1, u.roadWpIndex));
+        const wp = roadWps[curIdx];
+        if (Math.hypot(wp.x - u.mesh.position.x, wp.z - u.mesh.position.z) < 1.35 && curIdx !== goalWp) {
+          u.roadWpIndex = curIdx + (curIdx > goalWp ? -1 : 1);
+        }
+        this._moveUnitToward(u, roadWps[u.roadWpIndex], 0.55, dt);
+      }
+    } else if (nearbyEnemies.length === 0) {
+      this._moveUnitToward(u, u.assignedPos, 0.45, dt);
+    }
+
+    // 2) 各脱兎クローンを遭遇した敵たちへラウンドロビンで均等分散！
+    const engaging = nearbyEnemies.length > 0 && !u.moveOrderActive;
+    if (engaging) {
+      for (let i = 0; i < aliveClones.length; i++) {
+        aliveClones[i].assignedEnemy = nearbyEnemies[i % nearbyEnemies.length];
+      }
+    } else {
+      for (const c of aliveClones) c.assignedEnemy = null;
+    }
+
+    // 3) 各クローンを自分の担当敵（または群れアンカー）へ向かって機敏に移動＆挑発
+    const cloneSpeed = (u.spec.moveSpeed || 5.8) * (engaging ? 1.18 : 1.06);
+    for (let i = 0; i < aliveClones.length; i++) {
+      const c = aliveClones[i];
+      c.hitFlash = Math.max(0, c.hitFlash - dt * 4.5);
+      c.attackAnim = Math.max(0, c.attackAnim - dt * 2.4);
+      c.cooldown -= dt;
+
+      let goalX;
+      let goalZ;
+      let lookX;
+      let lookZ;
+
+      if (c.assignedEnemy && !c.assignedEnemy.dead) {
+        const ePos = c.assignedEnemy.mesh.position;
+        const ringAng = c.orbitAngle + this.elapsed * 1.15;
+        const holdR = 0.88;
+        goalX = ePos.x + Math.cos(ringAng) * holdR;
+        goalZ = ePos.z + Math.sin(ringAng) * holdR;
+        lookX = ePos.x;
+        lookZ = ePos.z;
+      } else {
+        const formAng = c.orbitAngle + this.elapsed * 0.5;
+        goalX = u.mesh.position.x + Math.cos(formAng) * c.formationR;
+        goalZ = u.mesh.position.z + Math.sin(formAng) * c.formationR;
+        lookX = goalX;
+        lookZ = goalZ;
+      }
+
+      const pos = c.mesh.position;
+      const dx = goalX - pos.x;
+      const dz = goalZ - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.12) {
+        const step = Math.min(dist, cloneSpeed * dt);
+        pos.x = Math.max(-21.5, Math.min(21.5, pos.x + (dx / dist) * step));
+        pos.z = Math.max(-21.5, Math.min(21.5, pos.z + (dz / dist) * step));
+      }
+      const gy = this.diorama.getGroundY(pos.x, pos.z) + 0.04;
+      pos.y += (gy - pos.y) * Math.min(1, dt * 14.0);
+      c.mesh.lookAt(lookX, pos.y, lookZ);
+
+      // 担当敵に密着したら小ダメージ＆挑発波紋で注意を釘付け
+      if (c.assignedEnemy && !c.assignedEnemy.dead) {
+        const dE = Math.hypot(c.assignedEnemy.mesh.position.x - pos.x, c.assignedEnemy.mesh.position.z - pos.z);
+        if (dE <= (u.spec.range || 1.7) + 0.25 && c.cooldown <= 0) {
+          c.cooldown = u.spec.cooldown || 1.2;
+          c.attackAnim = 1.0;
+          this._damageEnemy(c.assignedEnemy, u.spec.damage || 3);
+        }
+      }
+
+      animateShikigami(c.mesh, dt, this.elapsed + c.hopPhase, {
+        attackAnim: c.attackAnim,
+        summonProgress: u.summonProgress,
+        hitFlash: c.hitFlash,
+      });
+    }
+
+    u.hp = aliveClones.reduce((sum, c) => sum + c.hp, 0);
+  }
+
   _executeUnitAttack(u, target, aliveEnemies, effKB) {
     u.cooldown = u.spec.cooldown;
     u.attackAnim = 1.0;
@@ -1527,8 +1792,11 @@ export class ShadowWatchGame {
     let selectedSummary = '';
     if (selected.length === 1) {
       const s = selected[0];
+      const swarmTag = s.swarmClones
+        ? ` [残${s.swarmClones.filter((c) => !c.dead).length}/${s.swarmClones.length}羽]`
+        : '';
       const hgTag = s.onHighGround ? ' [高所+35%]' : s.spec.canUseHighGround ? '（丘・段丘で高所強化）' : s.typeId === 'nue' ? '（クリックで旋回中心移動）' : '';
-      selectedSummary = `選択中: ${s.spec.icon} ${s.spec.name}${hgTag} — 地面クリックで移動指示`;
+      selectedSummary = `選択中: ${s.spec.icon} ${s.spec.name}${swarmTag}${hgTag} — 地面クリックで移動指示`;
     } else if (selected.length > 1) {
       selectedSummary = `選択中: ${selected.length}体の式神 — 地面クリックで一斉移動`;
     }

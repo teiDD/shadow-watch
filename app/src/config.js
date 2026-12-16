@@ -82,21 +82,25 @@ export const SHIKIGAMI_LIST = [
     id: 'rabbit',
     key: '4',
     unlockStage: 1,       // 第1段階ボス「大影脱兎」調伏で解放
-    name: '脱兎',
+    name: '脱兎（群れ）',
     icon: '🐇',
     gesture: '両手重ね・2本指を耳に',
-    cost: 20,             // 最安コストの囮壁
-    hp: 195,
-    range: 1.85,
-    moveSpeed: 5.2,
-    damage: 5,
-    cooldown: 1.15,
+    cost: 20,             // 低コストで8羽の群れを1操作単位として召喚
+    hp: 192,              // 8羽 × 24 HP（1羽あたりのHPは極低）
+    swarmCount: 8,        // 1枠で8羽同時展開
+    cloneHp: 24,          // 1羽あたりのHP（単体攻撃なら1〜2発肩代わり・範囲攻撃で一掃）
+    disperseRange: 8.8,   // 敵と遭遇すると周囲の複数敵へ自動分散してタゲを吸う
+    range: 1.7,
+    moveSpeed: 5.8,
+    damage: 3,
+    cooldown: 1.2,
     flying: false,
     canUseHighGround: false,
     taunt: true,
-    role: '【最安囮】コスト20で即展開できる前線の足止め壁',
-    weakness: '攻撃力はほぼゼロ。玉犬や火力式神と組ませて時間稼ぎに使う',
-    terrainHint: '曲がり角・高台下の足止め壁◎',
+    isSwarmUnit: true,
+    role: '【多体分散囮】1枠・1操作で8羽の群れを展開！敵と遭遇すると各敵へ分散して複数体の攻撃を一時的に肩代わり',
+    weakness: '1羽のHPが極低（24）なため、ボスの範囲攻撃（AoE）を受けると群れごと一掃される',
+    terrainHint: '複数敵の足止め・単体高火力（影大蛇・影貫牛）の攻撃受けに◎◎',
   },
   {
     id: 'elephant',

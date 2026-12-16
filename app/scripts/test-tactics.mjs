@@ -449,5 +449,71 @@ function check(name, ok, detail = '') {
   );
 }
 
+// 14. Rabbit Escape: 1 controllable squad slot -> 8 clones disperse across multiple enemies, soak single-target hits w/o overkill bleed, but melt to Boss AoE!
+{
+  const g = makeGame();
+  g.unlockAllShikigami();
+  g.startBattle();
+  g.spawnQueue = [];
+  g.energy = 100;
+  g.summon('rabbit');
+  const rab = g.units[0];
+  const singleSlot = g.getActiveNormalCount() === 1 && rab.swarmClones.length === 8;
+
+  // Place 3 separate single-target enemies spaced apart near the road and move Rabbit anchor nearby
+  g._spawnEnemy('s_ox');      // 56 single-target dmg!
+  g._spawnEnemy('s_serpent'); // 42 single-target dmg!
+  g._spawnEnemy('s_dog');     // 17 single-target dmg!
+  const [e1, e2, e3] = g.enemies;
+  e1.mesh.position.set(1.0, g.diorama.getGroundY(1.0, 2.0), 2.0);
+  e2.mesh.position.set(4.5, g.diorama.getGroundY(4.5, 2.0), 2.0);
+  e3.mesh.position.set(8.0, g.diorama.getGroundY(8.0, 2.0), 2.0);
+  rab.mesh.position.set(4.5, g.diorama.getGroundY(4.5, 2.0), 2.0);
+  rab.manualPositioned = true;
+  rab.assignedPos.copy(rab.mesh.position);
+  for (const c of rab.swarmClones) c.mesh.position.copy(rab.mesh.position);
+
+  // Let clones disperse to all 3 enemies (1.5s) while enemies are on cooldown first
+  e1.cooldown = 5; e2.cooldown = 5; e3.cooldown = 5;
+  for (let i = 0; i < 30; i++) g.update(0.05);
+  const distinctTargets = new Set(rab.swarmClones.filter((c) => !c.dead && c.assignedEnemy).map((c) => c.assignedEnemy.id));
+  const dispersedToAll3 = distinctTargets.size === 3;
+
+  // Now let s_ox (56 single-target dmg!) swing ONCE -> must kill ONLY 1 rabbit (no overkill bleed to other 7!)
+  const aliveBeforeOx = rab.swarmClones.filter((c) => !c.dead).length;
+  e1.cooldown = 0;
+  g.update(0.05);
+  const aliveAfterOx = rab.swarmClones.filter((c) => !c.dead).length;
+  const singleHitKillsOnlyOne = aliveBeforeOx === 8 && aliveAfterOx === 7;
+
+  // Now test AoE vulnerability: cluster remaining rabbits around a Boss AoE slam (boss_ox: dmg 70, aoeRadius 3.2) -> wipes them out at once!
+  const g2 = makeGame();
+  g2.unlockAllShikigami();
+  g2.startBattle();
+  g2.spawnQueue = [];
+  g2.energy = 100;
+  g2.summon('rabbit');
+  const rab2 = g2.units[0];
+  g2._spawnEnemy('boss_ox');
+  const bOx = g2.enemies[0];
+  bOx.mesh.position.set(4.0, g2.diorama.getGroundY(4.0, 2.0), 2.0);
+  rab2.mesh.position.set(4.0, g2.diorama.getGroundY(4.0, 2.0), 2.0);
+  rab2.manualPositioned = true;
+  rab2.assignedPos.copy(rab2.mesh.position);
+  for (const c of rab2.swarmClones) {
+    c.mesh.position.set(4.0 + Math.cos(c.orbitAngle) * 0.9, g2.diorama.getGroundY(4.0, 2.0), 2.0 + Math.sin(c.orbitAngle) * 0.9);
+  }
+  bOx.cooldown = 0;
+  g2.update(0.05);
+  const aliveAfterBossAoE = rab2.swarmClones.filter((c) => !c.dead).length;
+  const wipedByAoE = aliveAfterBossAoE === 0 && rab2.dead;
+
+  check(
+    '14. Rabbit Escape: 1 slot/8 clones disperse to 3 enemies, soak 56-dmg hit w/o bleed (8->7), & melt to Boss AoE (8->0)',
+    singleSlot && dispersedToAll3 && singleHitKillsOnlyOne && wipedByAoE,
+    `targets=${distinctTargets.size}/3, afterSingleOx=${aliveAfterOx}/8, afterBossAoE=${aliveAfterBossAoE}/8`
+  );
+}
+
 console.log(`\nTactics Summary: ${passed}/${passed + failed} passed`);
 if (failed > 0) process.exit(1);
