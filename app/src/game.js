@@ -10,7 +10,9 @@ import {
   START_ENERGY,
   ENERGY_REGEN,
   START_LIVES,
+  MAX_PER_SPOT,
   MAX_SHIKIGAMI,
+  FORMATION_SPOTS,
   INTER_WAVE_DURATION,
   INTER_STAGE_DURATION,
   HIGH_GROUND_RANGE_MULT,
@@ -123,14 +125,237 @@ export class ShadowWatchGame {
     this.interWaveMax = INTER_WAVE_DURATION;
     this.spawnTimer = 0;
     this.mahoragaUnit = null;
+
+    // 3スポット × 各3枠の編成状態＆時間停止制御（スポット編成中・魔虚羅降臨先選択中は時間を進めない！）
+    this.spots = FORMATION_SPOTS.map((sp) => ({
+      ...sp,
+      slots: Array(MAX_PER_SPOT).fill(null),
+    }));
+    this.activeSpotId = null;
+    this.mahoragaTargeting = false;
+    this.mahoragaHoverPos = null;
+    this.diorama.setMahoragaDropReticle(false);
+    this._syncSpotVisuals();
+
     this.cw.setMood('normal');
 
     this.onToast(
       unlockAll
-        ? '🔓 全9式神解放モード — 開戦して自由に式神を編成しよう！'
-        : '⛩️ 第一段階（玉犬のみ解放）— 段階ボスを調伏して新たな式神を解放しよう！'
+        ? '🔓 全9式神解放モード — 3つの陣をクリックして組み合わせを編成しよう！（編成中は時間停止）'
+        : '⛩️ 3つの陣をクリックして式神を編成（1陣3体まで・編成中は時間停止でカメラ手印もゆっくり召喚可）'
     );
     this._emitUI();
+  }
+
+  isTimeFrozen() {
+    return Boolean(this.activeSpotId || this.mahoragaTargeting);
+  }
+
+  getSpot(spotId) {
+    return this.spots.find((s) => s.id === spotId) || null;
+  }
+
+  _syncSpotVisuals() {
+    if (!this.diorama || !this.diorama.setSpotStates) return;
+    const map = {};
+    for (const sp of this.spots) {
+      map[sp.id] = sp.slots.map((u) => (u && !u.dead ? u.id : null));
+    }
+    this.diorama.setSpotStates(this.activeSpotId, map);
+  }
+
+  _releaseUnitSpotSlot(unit) {
+    if (!unit || !unit.spotId) return;
+    const sp = this.getSpot(unit.spotId);
+    if (sp && typeof unit.slotIndex === 'number' && sp.slots[unit.slotIndex] === unit) {
+      sp.slots[unit.slotIndex] = null;
+    }
+    this._syncSpotVisuals();
+  }
+
+  openSpotFormation(spotId) {
+    const sp = this.getSpot(spotId);
+    if (!sp) return false;
+    if (this.mahoragaTargeting) {
+      this.cancelMahoragaDrop(true);
+    }
+    this.activeSpotId = sp.id;
+    this._syncSpotVisuals();
+    this.onToast(`⏸ 【${sp.label}・${sp.name}】編成モード（時間停止中）— 手印または1〜8で最大${MAX_PER_SPOT}体配置`);
+    this._emitUI();
+    return true;
+  }
+
+  closeSpotFormation() {
+    if (!this.activeSpotId) return false;
+    this.activeSpotId = null;
+    for (const u of this.units) u.summonedThisPause = false;
+    this._syncSpotVisuals();
+    this._emitUI();
+    return true;
+  }
+
+  removeFromSpot(spotId, slotIndex) {
+    const sp = this.getSpot(spotId);
+    if (!sp) return false;
+    const unit = sp.slots[slotIndex];
+    if (!unit || unit.dead) {
+      sp.slots[slotIndex] = null;
+      this._syncSpotVisuals();
+      this._emitUI();
+      return false;
+    }
+    sp.slots[slotIndex] = null;
+    unit.dead = true;
+    this.selectedIds.delete(unit.id);
+    this.vfx.spawnShadowSummon(unit.mesh.position, false);
+    this._cleanupUnitMeshes(unit);
+    this.units = this.units.filter((u) => !u.dead);
+    // 今回の編成停止中に置いたばかりの式神なら100%返還、実戦投入済なら50%返還
+    const refundRate = unit.summonedThisPause ? 1.0 : 0.5;
+    const refund = Math.round((unit.spec.cost || 0) * refundRate);
+    this.energy = Math.min(MAX_ENERGY, this.energy + refund);
+    this._syncSpotVisuals();
+    this.onToast(`🔄 ${unit.spec.icon} ${unit.spec.name} を【${sp.label}】から解除（呪力 +${refund} 返還）`);
+    this._emitUI();
+    return true;
+  }
+
+  beginMahoragaDrop() {
+    const spec = SHIKIGAMI_MAP.mahoraga;
+    if (!this.unlockedIds.has('mahoraga')) {
+      this.onToast(`🔒 ${spec.icon} ${spec.name}は未解放（第${spec.unlockStage}段階ボス撃破で解放）`);
+      return false;
+    }
+    if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+      this.onToast('魔虚羅はすでに降臨中です！（マップクリックで自由移動できます）');
+      return false;
+    }
+    if (this.lives <= 1) {
+      this.onToast('残りライフ1のため魔虚羅を召喚できません（最低ライフ2必要）');
+      return false;
+    }
+    if (this.activeSpotId) {
+      this.activeSpotId = null;
+      this._syncSpotVisuals();
+    }
+    this.mahoragaTargeting = true;
+    const initHover = this.mahoragaHoverPos || new THREE.Vector3(4.0, this.diorama.getGroundY(4.0, 5.0), 5.0);
+    this.mahoragaHoverPos = initHover.clone();
+    this.diorama.setMahoragaDropReticle(true, initHover);
+    this.onToast('☸️ 魔虚羅・降臨地点を選択！（時間停止中 — マップの好きな場所をクリックして降臨）');
+    this._emitUI();
+    return true;
+  }
+
+  cancelMahoragaDrop(silent = false) {
+    if (!this.mahoragaTargeting) return false;
+    this.mahoragaTargeting = false;
+    this.diorama.setMahoragaDropReticle(false);
+    if (!silent) this.onToast('魔虚羅の降臨選択をキャンセルしました');
+    this._emitUI();
+    return true;
+  }
+
+  updateMahoragaDropPreview(ndcX, ndcY) {
+    if (!this.mahoragaTargeting) return;
+    const hit = this.raycastIsland(ndcX, ndcY);
+    if (hit) {
+      this.mahoragaHoverPos = hit.clone();
+      this.diorama.setMahoragaDropReticle(true, hit);
+    }
+  }
+
+  confirmMahoragaDrop(worldX, worldZ) {
+    if (!this.unlockedIds.has('mahoraga')) return false;
+    if (this.mahoragaUnit && !this.mahoragaUnit.dead) return false;
+    if (this.lives <= 1) return false;
+
+    if (this.status === 'ready') {
+      this.startBattle();
+    }
+    if (this.status !== 'playing') return false;
+
+    const spec = SHIKIGAMI_MAP.mahoraga;
+    const tx = Math.max(-20.5, Math.min(20.5, worldX));
+    const tz = Math.max(-20.5, Math.min(20.5, worldZ));
+    const spawnPos = new THREE.Vector3(tx, this.diorama.getGroundY(tx, tz) + 0.04, tz);
+
+    this.mahoragaTargeting = false;
+    this.diorama.setMahoragaDropReticle(false);
+    this.paused = false;
+
+    this.lives -= 1;
+    const mesh = createShikigamiModel('mahoraga');
+    mesh.position.copy(spawnPos);
+
+    const hpBar = createHpBar(1.35, 2.55, 0xf2c85b);
+    const selectRing = this.vfx.createSelectionRing(1.28);
+    mesh.add(hpBar.group, selectRing);
+    this.scene.add(mesh);
+
+    const unit = {
+      id: `maho_${Date.now()}`,
+      typeId: 'mahoraga',
+      spec,
+      isMahoraga: true,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      mesh,
+      hpBar,
+      selectRing,
+      cooldown: 0.18,
+      attackAnim: 1.0,
+      summonProgress: 0,
+      hitFlash: 0,
+      remaining: spec.duration,
+      assignedPos: spawnPos.clone(),
+      holdHighGround: false,
+      moveOrderActive: false,
+      onHighGround: false,
+    };
+    this.units.push(unit);
+    this.mahoragaUnit = unit;
+    this.selectedIds.clear();
+    this.selectedIds.add(unit.id);
+    this._syncSelectionVisuals();
+    this._refreshMood();
+    this.vfx.spawnShadowSummon(spawnPos, true);
+    this.vfx.spawnMahoragaCleave(spawnPos, 3.4);
+    this.vfx.addShake(0.32);
+    this.sound.playSummon(true);
+    this.onToast('☸️ 指定地点へ「魔虚羅」降臨！マップクリックで10秒間どこでも自由移動可能！');
+    this._emitUI();
+    return true;
+  }
+
+  commandMahoragaMove(worldX, worldZ) {
+    if (!this.mahoragaUnit || this.mahoragaUnit.dead) return false;
+    const tx = Math.max(-20.5, Math.min(20.5, worldX));
+    const tz = Math.max(-20.5, Math.min(20.5, worldZ));
+    const groundY = this.diorama.getGroundY(tx, tz);
+    this.mahoragaUnit.assignedPos.set(tx, groundY, tz);
+    this.mahoragaUnit.moveOrderActive = true;
+    this.selectedIds.clear();
+    this.selectedIds.add(this.mahoragaUnit.id);
+    this._syncSelectionVisuals();
+    this.vfx.spawnMoveOrder(new THREE.Vector3(tx, groundY, tz), false);
+    this.onToast('☸️ 魔虚羅、指定地点へ自由移動！');
+    this._emitUI();
+    return true;
+  }
+
+  pickSpotAtWorld(worldX, worldZ) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const sp of this.spots) {
+      const d = Math.hypot(worldX - sp.x, worldZ - sp.z);
+      if (d <= sp.radius + 0.65 && d < bestDist) {
+        bestDist = d;
+        best = sp;
+      }
+    }
+    return best;
   }
 
   unlockAllShikigami() {
@@ -141,6 +366,11 @@ export class ShadowWatchGame {
 
   startBattle() {
     if (this.status !== 'ready') return false;
+    this.activeSpotId = null;
+    this.mahoragaTargeting = false;
+    this.diorama.setMahoragaDropReticle(false);
+    for (const u of this.units) u.summonedThisPause = false;
+    this._syncSpotVisuals();
     this.status = 'playing';
     this.paused = false;
     this.waitingForNextWave = false;
@@ -151,6 +381,15 @@ export class ShadowWatchGame {
   }
 
   togglePause() {
+    if (this.mahoragaTargeting) {
+      return this.cancelMahoragaDrop();
+    }
+    if (this.activeSpotId) {
+      this.closeSpotFormation();
+      if (this.status === 'ready') return this.startBattle();
+      this.onToast('▶ 編成完了・戦闘再開！');
+      return true;
+    }
     if (this.status === 'ready') {
       return this.startBattle();
     }
@@ -187,14 +426,17 @@ export class ShadowWatchGame {
     if (selected.length === 0) return 0;
     let refunded = 0;
     for (const u of selected) {
+      this._releaseUnitSpotSlot(u);
       u.dead = true;
       this.selectedIds.delete(u.id);
       this.vfx.spawnShadowSummon(u.mesh.position, false);
       this._cleanupUnitMeshes(u);
-      refunded += Math.round((u.spec.cost || 0) * 0.3);
+      const rate = u.summonedThisPause ? 1.0 : 0.5;
+      refunded += Math.round((u.spec.cost || 0) * rate);
     }
     this.units = this.units.filter((u) => !u.dead);
     this.energy = Math.min(MAX_ENERGY, this.energy + refunded);
+    this._syncSpotVisuals();
     this.onToast(`🌑 ${selected.length}体の式神を影へ帰還（呪力 +${refunded} 還元）`);
     this._emitUI();
     return selected.length;
@@ -451,75 +693,49 @@ export class ShadowWatchGame {
   }
 
   commandSelectedUnits(worldX, worldZ) {
-    const selected = this.getSelectedUnits();
-    if (selected.length === 0) return false;
-
-    const tx = Math.max(-21.2, Math.min(21.2, worldX));
-    const tz = Math.max(-21.2, Math.min(21.2, worldZ));
-    const hg = this.diorama.getHighGroundAt(tx, tz, 0.0);
-    const groundY = this.diorama.getGroundY(tx, tz);
-
-    this.vfx.spawnMoveOrder(new THREE.Vector3(tx, groundY, tz), Boolean(hg));
-
-    let rejectedHighGround = false;
-    const n = selected.length;
-
-    selected.forEach((u, idx) => {
-      // Spread multiple units neatly into a small ring around destination
-      const spreadR = n === 1 ? 0 : Math.min(2.0, 0.9 + n * 0.14);
-      const angle = (idx / Math.max(1, n)) * Math.PI * 2;
-      let fx = tx + Math.cos(angle) * spreadR;
-      let fz = tz + Math.sin(angle) * spreadR;
-
-      if (u.typeId === 'nue') {
-        // 鵺：指定地点へ円旋回の中心を移動！（手動配置フラグON）
-        u.manualOrbit = true;
-        u.autoRoadPatrol = false;
-        u.manualPositioned = true;
-        u.orbitCenter.set(tx, 0.1, tz);
-        if (u.orbitRing) {
-          u.orbitRing.position.set(tx, groundY + 0.06, tz);
-        }
-        return;
-      }
-
-      if (hg && u.spec.canUseHighGround) {
-        // Natural elevated hillside vantage: smoothly march up the slope and hold high ground!
-        fx = Math.max(-20.5, Math.min(20.5, fx));
-        fz = Math.max(-20.5, Math.min(20.5, fz));
-        u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
-        u.holdHighGround = true;
-        u.autoRoadPatrol = false;
-        u.manualPositioned = true;
-        u.moveOrderActive = true;
-      } else {
-        if (hg && !u.spec.canUseHighGround) rejectedHighGround = true;
-        u.assignedPos.set(fx, this.diorama.getGroundY(fx, fz), fz);
-        u.holdHighGround = false;
-        u.autoRoadPatrol = false;
-        u.manualPositioned = true;
-        u.moveOrderActive = true;
-      }
-    });
-
-    if (rejectedHighGround) {
-      this.onToast('⛰ 丘の上へ移動中（高所射程ボーナスは満象・円鹿・蝦蟇のみ発動）');
-    } else if (hg) {
-      this.onToast(`⛰ ${hg.name}へ配置命令！（標高差ボーナス：射程+35%・撃退+25%・近接安全）`);
+    // 自由移動できるのは魔虚羅のみ！通常式神は各スポット（3枠）に紐づいて防衛する
+    if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+      return this.commandMahoragaMove(worldX, worldZ);
     }
-    this._emitUI();
-    return true;
+    const selected = this.getSelectedUnits();
+    if (selected.length > 0) {
+      this.onToast('⛩️ 通常式神はスポット固定防衛です（自由移動できるのは魔虚羅のみ）');
+    }
+    return false;
   }
 
   // Unified pointer click helper (used by main.js when clicking on canvas without drag)
   handleGroundClick(ndcX, ndcY, isRightClick = false) {
     const hit = this.raycastIsland(ndcX, ndcY);
     if (!hit) return false;
-    if (this.selectedIds.size > 0) {
-      return this.commandSelectedUnits(hit.x, hit.z);
+
+    // 1) 魔虚羅・降臨地点選択中：左クリックでその場へ降臨！右クリックでキャンセル
+    if (this.mahoragaTargeting) {
+      if (isRightClick) return this.cancelMahoragaDrop();
+      return this.confirmMahoragaDrop(hit.x, hit.z);
     }
-    if (!isRightClick) {
-      return this.setRallyWorldPoint(hit.x, hit.z);
+
+    // 2) 魔虚羅が降臨中なら右クリックはどこでも魔虚羅の自由移動
+    if (isRightClick && this.mahoragaUnit && !this.mahoragaUnit.dead) {
+      return this.commandMahoragaMove(hit.x, hit.z);
+    }
+
+    // 3) 3つの召喚スポットをクリック → 時間停止してその陣の3枠編成モードへ！
+    const clickedSpot = this.pickSpotAtWorld(hit.x, hit.z);
+    if (clickedSpot && !isRightClick) {
+      return this.openSpotFormation(clickedSpot.id);
+    }
+
+    // 4) スポット編成中に空き地面をクリック → 編成完了して時間再開
+    if (this.activeSpotId && !isRightClick) {
+      this.closeSpotFormation();
+      if (this.status === 'playing') this.onToast('▶ 編成完了・戦闘再開！');
+      return true;
+    }
+
+    // 5) 魔虚羅が降臨中なら空き地面の左クリックでも自由移動！
+    if (this.mahoragaUnit && !this.mahoragaUnit.dead) {
+      return this.commandMahoragaMove(hit.x, hit.z);
     }
     return false;
   }
@@ -528,7 +744,7 @@ export class ShadowWatchGame {
     return this.units.filter((u) => !u.dead && !u.isMahoraga).length;
   }
 
-  summon(typeId, fromPlayer = true) {
+  summon(typeId, fromPlayer = true, targetSpotId = null, dropPos = null) {
     const spec = SHIKIGAMI_MAP[typeId];
     if (!spec) return false;
 
@@ -540,94 +756,69 @@ export class ShadowWatchGame {
       return false;
     }
 
-    if (this.status === 'ready') {
-      this.startBattle();
-    }
-    if (this.status !== 'playing') return false;
+    if (this.status === 'victory' || this.status === 'defeat') return false;
 
-    if (fromPlayer && this.paused) {
-      this.paused = false;
-    }
     if (fromPlayer && this.autoPlay) {
       this.autoPlay = false;
-      this.onToast('手動指揮へ切替');
+      this.onToast('手動編成へ切替');
     }
 
-    // すべての式神は北東の「本殿前・召喚陣」から出撃！
-    const origin = this.diorama.shrineSpawnPos;
-    const jitterA = Math.random() * Math.PI * 2;
-    const jitterR = 0.35 + Math.random() * 0.65;
-    const sx = origin.x + Math.cos(jitterA) * jitterR;
-    const sz = origin.z + Math.sin(jitterA) * jitterR;
-    const spawnPos = new THREE.Vector3(sx, this.diorama.getGroundY(sx, sz) + 0.04, sz);
-
-    // 魔虚羅（ライフ1消費・10秒間降臨・無敵ではない高火力近接剣士）
+    // 魔虚羅だけはスポット不要！降臨地点を選択してドロップ＆自由移動可能
     if (typeId === 'mahoraga') {
-      if (this.mahoragaUnit) {
-        this.onToast('魔虚羅はすでに降臨中です！');
-        return false;
+      if (dropPos) {
+        return this.confirmMahoragaDrop(dropPos.x, dropPos.z);
       }
-      if (this.lives <= 1) {
-        this.onToast('残りライフ1のため魔虚羅を召喚できません（最低ライフ2必要）');
-        return false;
+      if (!fromPlayer) {
+        return this.confirmMahoragaDrop(this.rallyPoint.x, this.rallyPoint.z);
       }
-      this.lives -= 1;
-      const mesh = createShikigamiModel('mahoraga');
-      mesh.position.copy(spawnPos);
-
-      const hpBar = createHpBar(1.35, 2.55, 0xf2c85b);
-      const selectRing = this.vfx.createSelectionRing(1.25);
-      mesh.add(hpBar.group, selectRing);
-      this.scene.add(mesh);
-
-      const unit = {
-        id: `maho_${Date.now()}`,
-        typeId: 'mahoraga',
-        spec,
-        isMahoraga: true,
-        hp: spec.hp,
-        maxHp: spec.hp,
-        mesh,
-        hpBar,
-        selectRing,
-        cooldown: 0.2,
-        attackAnim: 1.0,
-        summonProgress: 0,
-        hitFlash: 0,
-        remaining: spec.duration,
-        assignedPos: this.rallyPoint.clone(),
-        holdHighGround: false,
-        moveOrderActive: false,
-        onHighGround: false,
-      };
-      this.units.push(unit);
-      this.mahoragaUnit = unit;
-      this._refreshMood();
-      this.vfx.spawnShadowSummon(spawnPos, true);
-      this.sound.playSummon(true);
-      this.onToast('☸️ 本殿より「魔虚羅」降臨！（10秒間・高火力決戦剣士）');
-      this._emitUI();
-      return true;
+      return this.beginMahoragaDrop();
     }
 
-    // 通常式神：展開上限チェック（MAX_SHIKIGAMI体まで）＆呪力チェック
-    if (MAX_SHIKIGAMI && this.getActiveNormalCount() >= MAX_SHIKIGAMI) {
-      if (fromPlayer) {
-        this.onToast(`⚠️ 式神上限（${MAX_SHIKIGAMI}/${MAX_SHIKIGAMI}）！式神を選択して Backspace で帰還させると枠を空けられます`);
+    // 通常式神（1〜8）：対象スポット（最大3体）に配置！
+    let spot = targetSpotId ? this.getSpot(targetSpotId) : null;
+    if (!spot && this.activeSpotId) {
+      spot = this.getSpot(this.activeSpotId);
+    }
+    if (!spot) {
+      // スポット未選択のまま召喚された場合は空き枠がある最初のスポットを自動選択（編成ポーズへ）
+      spot = this.spots.find((s) => s.slots.some((u) => !u || u.dead)) || this.spots[0];
+      if (fromPlayer && spot) {
+        this.activeSpotId = spot.id;
       }
+    }
+
+    // 死亡済み参照を掃除して空きスロットを確認
+    for (let i = 0; i < MAX_PER_SPOT; i++) {
+      if (spot.slots[i] && spot.slots[i].dead) spot.slots[i] = null;
+    }
+    const emptyIdx = spot.slots.findIndex((u) => !u);
+    if (emptyIdx === -1) {
+      if (fromPlayer) {
+        this.onToast(`⚠️ 【${spot.label}・${spot.name}】は満員（${MAX_PER_SPOT}/${MAX_PER_SPOT}）！✕で入れ替えるか別スポットを選択`);
+      }
+      this._syncSpotVisuals();
+      this._emitUI();
       return false;
     }
+
     if (this.energy < spec.cost) {
       if (fromPlayer) this.onToast(`呪力不足（必要: ${spec.cost} / 現在: ${Math.floor(this.energy)}）`);
       return false;
     }
 
     this.energy -= spec.cost;
+
+    // 選択されたスポットの該当スロット座標へ直接召喚！
+    const off = spot.slotOffsets[emptyIdx] || { x: 0, z: 0 };
+    const sx = spot.x + off.x;
+    const sz = spot.z + off.z;
+    const spawnPos = new THREE.Vector3(sx, this.diorama.getGroundY(sx, sz) + 0.04, sz);
+
     let mesh;
     let swarmClones = null;
 
     if (spec.isSwarmUnit) {
-      // 脱兎（群れ）：1操作単位のアンカー＋独立分散する8羽の小型3D脱兎クローン群！
+      // 脱兎（群れ）：1スロット・1操作単位で8羽の小型脱兎を展開！
       mesh = new THREE.Group();
       mesh.userData = { type: 'rabbit_swarm_anchor' };
       const shadowDisk = new THREE.Mesh(
@@ -650,13 +841,12 @@ export class ShadowWatchGame {
       swarmClones = [];
       for (let i = 0; i < count; i++) {
         const cMesh = createShikigamiModel('rabbit');
-        cMesh.userData.enemyScale = 0.64; // 小柄で機敏な群れサイズ
+        cMesh.userData.enemyScale = 0.64;
         const ang = (i / count) * Math.PI * 2;
         const rad = i === 0 ? 0.2 : 0.55 + (i % 2) * 0.32;
         const cx = spawnPos.x + Math.cos(ang) * rad;
         const cz = spawnPos.z + Math.sin(ang) * rad;
         cMesh.position.set(cx, this.diorama.getGroundY(cx, cz) + 0.04, cz);
-        cMesh.lookAt(this.rallyPoint.x, cMesh.position.y, this.rallyPoint.z);
         this.scene.add(cMesh);
         swarmClones.push({
           mesh: cMesh,
@@ -675,7 +865,6 @@ export class ShadowWatchGame {
     } else {
       mesh = createShikigamiModel(typeId);
       mesh.position.copy(spawnPos);
-      mesh.lookAt(this.rallyPoint.x, spawnPos.y, this.rallyPoint.z);
     }
 
     const hpBar = createHpBar(spec.isSwarmUnit ? 1.1 : 0.95, typeId === 'nue' ? 2.45 : spec.isSwarmUnit ? 1.5 : 1.75, 0x56f0a5);
@@ -689,28 +878,26 @@ export class ShadowWatchGame {
     let orbitRing = null;
 
     if (typeId === 'nue') {
-      // 鵺も本殿から飛び立ち、集結点を中心に円旋回開始！
-      orbitCenter = this.rallyPoint.clone();
-      orbitCenter.y = 0.1;
-      orbitRadius = spec.orbitRadius || 3.3;
-      orbitAngle = Math.random() * Math.PI * 2;
+      // 鵺は配置されたスポットの中心上空を円旋回！
+      orbitCenter = new THREE.Vector3(spot.x, 0.1, spot.z);
+      orbitRadius = spec.orbitRadius || 3.4;
+      orbitAngle = (emptyIdx / MAX_PER_SPOT) * Math.PI * 2;
       orbitRing = this.vfx.createOrbitRing(orbitRadius);
-      orbitRing.position.set(orbitCenter.x, this.diorama.getGroundY(orbitCenter.x, orbitCenter.z) + 0.06, orbitCenter.z);
+      orbitRing.position.set(spot.x, this.diorama.getGroundY(spot.x, spot.z) + 0.06, spot.z);
     }
 
-    const rallyHG = this.diorama.getHighGroundAt(this.rallyPoint.x, this.rallyPoint.z, 0.0);
-    const assigned = this.rallyPoint.clone();
-    const holdHG = Boolean(rallyHG && spec.canUseHighGround);
-    if (!holdHG) {
-      assigned.x += (Math.random() - 0.5) * 1.8;
-      assigned.z += (Math.random() - 0.5) * 1.8;
-    }
+    const holdHG = Boolean(spot.isHighGroundSpot && spec.canUseHighGround);
+    const assigned = spawnPos.clone();
 
     const newUnit = {
       id: `${typeId}_${Date.now()}_${Math.random()}`,
       typeId,
       spec,
       isMahoraga: false,
+      spotId: spot.id,
+      slotIndex: emptyIdx,
+      spotLeash: spot.leash || 8.2,
+      summonedThisPause: Boolean(this.activeSpotId || this.status === 'ready'),
       hp: spec.hp,
       maxHp: spec.hp,
       mesh,
@@ -724,12 +911,12 @@ export class ShadowWatchGame {
       targetDist: 2.4,
       assignedPos: assigned,
       holdHighGround: holdHG,
-      autoRoadPatrol: !holdHG,
-      manualPositioned: false,
-      manualOrbit: false,
-      roadWpIndex: Math.max(0, this.diorama.pathWaypoints.length - 1),
-      moveOrderActive: holdHG,
-      onHighGround: false,
+      autoRoadPatrol: false,
+      manualPositioned: true,
+      manualOrbit: true,
+      roadWpIndex: 0,
+      moveOrderActive: false,
+      onHighGround: holdHG,
       orbitCenter,
       orbitRadius,
       orbitAngle,
@@ -737,32 +924,24 @@ export class ShadowWatchGame {
       chargeMomentum: 0,
       prevMoveDir: null,
       rippleTimer: 0,
-      inWater: false,
+      inWater: Boolean(spot.isWaterSpot),
       swarmClones,
     };
 
+    spot.slots[emptyIdx] = newUnit;
     this.units.push(newUnit);
-
-    // プレイヤー手動召喚時は直感的にすぐ移動指示できるよう自動でその式神を選択状態にする
-    if (fromPlayer) {
-      this.selectedIds.clear();
-      this.selectedIds.add(newUnit.id);
-      this._syncSelectionVisuals();
-    }
+    this._syncSpotVisuals();
 
     this.vfx.spawnShadowSummon(spawnPos, false);
     this.sound.playSummon(false);
 
-    if (typeId === 'elephant') {
-      this.onToast('🐘 満象が参道沿いに自動出撃！（クリックで丘の上などへ個別配置も可）');
+    const filledNow = spot.slots.filter((u) => u && !u.dead).length;
+    if (holdHG) {
+      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}・高台射程+35%！）`);
     } else if (typeId === 'rabbit') {
-      this.onToast(`🐇 脱兎の群れ（${spec.swarmCount}羽）が出撃！敵と遭遇すると各敵へ分散して攻撃を受け止めます（範囲攻撃に注意）`);
-    } else if (typeId === 'toad') {
-      this.onToast('🐸 蝦蟇が参道沿いに自動出撃！（クリックで水たまり・渓流へ個別配置も可）');
-    } else if (typeId === 'nue') {
-      this.onToast('🦉 鵺が自動飛翔！（クリックで旋回中心を手動固定できます）');
+      this.onToast(`🐇 脱兎（8羽）を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}・敵に自動分散）`);
     } else {
-      this.onToast(`${spec.icon} ${spec.name} が参道沿いに自動出撃！（クリックで位置調整も可）`);
+      this.onToast(`${spec.icon} ${spec.name} を【${spot.label}・${spot.name}】へ配置（${filledNow}/${MAX_PER_SPOT}）`);
     }
     this._emitUI();
     return true;
@@ -892,6 +1071,7 @@ export class ShadowWatchGame {
     if (alive.length === 0 && !unit.dead) {
       unit.dead = true;
       this.selectedIds.delete(unit.id);
+      this._releaseUnitSpotSlot(unit);
       this._cleanupUnitMeshes(unit);
       this.sound.playUnitDown();
       this.onToast(`💀 ${unit.spec.name} が全滅し影へ還った！`);
@@ -910,6 +1090,7 @@ export class ShadowWatchGame {
     if (unit.hp <= 0 && !unit.dead) {
       unit.dead = true;
       this.selectedIds.delete(unit.id);
+      this._releaseUnitSpotSlot(unit);
       this._cleanupUnitMeshes(unit);
       if (unit.isMahoraga && this.mahoragaUnit === unit) {
         this.mahoragaUnit = null;
@@ -927,52 +1108,43 @@ export class ShadowWatchGame {
     this.autoTimer = 1.6;
 
     const alive = this.enemies.filter((e) => !e.dead);
-    const dangerBoss = alive.find((e) => e.typeId === 'boss' && e.wpIndex >= 9);
-    if (dangerBoss && !this.mahoragaUnit && this.lives >= 2) {
-      this.setRallyWorldPoint(dangerBoss.mesh.position.x, dangerBoss.mesh.position.z);
-      this.summon('mahoraga', false);
+    const dangerBoss = alive.find((e) => e.spec.isBoss && e.wpIndex >= 8);
+    if (dangerBoss && !this.mahoragaUnit && this.lives >= 2 && this.unlockedIds.has('mahoraga')) {
+      this.confirmMahoragaDrop(dangerBoss.mesh.position.x, dangerBoss.mesh.position.z);
       return;
     }
 
+    const spotHasRoom = (sid) => {
+      const sp = this.getSpot(sid);
+      return sp && sp.slots.some((u) => !u || u.dead);
+    };
     const counts = {};
     for (const u of this.units) if (!u.dead) counts[u.typeId] = (counts[u.typeId] || 0) + 1;
-
-    // 単一路線沿いに合わせた自動部隊構築（路線沿いの前衛・水たまり・見晴らしの丘に無駄なく配置）
-    let pick = null;
-    let dest = null;
     const can = (id) => this.unlockedIds.has(id) && this.energy >= SHIKIGAMI_MAP[id].cost;
-    if ((counts.rabbit || 0) < 1 && can('rabbit')) {
-      pick = 'rabbit';
-      dest = { x: 4.4, z: -2.0 };
-    } else if ((counts.toad || 0) === 0 && can('toad')) {
-      pick = 'toad';
-      dest = { x: 1.6, z: -1.4 };
-    } else if ((counts.elephant || 0) === 0 && can('elephant')) {
-      pick = 'elephant';
-      dest = { x: 4.0, z: 5.0 };
-    } else if ((counts.dog || 0) < 3 && can('dog')) {
-      pick = 'dog';
-      dest = { x: 9.6, z: 0.4 };
-    } else if ((counts.ox || 0) === 0 && can('ox')) {
-      pick = 'ox';
-      dest = { x: 5.8, z: 12.4 };
-    } else if ((counts.serpent || 0) === 0 && can('serpent')) {
-      pick = 'serpent';
-      dest = { x: 11.6, z: 11.4 };
-    } else if ((counts.deer || 0) === 0 && can('deer')) {
-      pick = 'deer';
-      dest = { x: 5.4, z: -1.2 };
-    } else if ((counts.nue || 0) === 0 && can('nue')) {
-      pick = 'nue';
-      dest = { x: 4.4, z: 4.0 };
+
+    let pick = null;
+    let spotId = null;
+    if ((counts.rabbit || 0) < 1 && can('rabbit') && spotHasRoom('spot_1')) {
+      pick = 'rabbit'; spotId = 'spot_1';
+    } else if ((counts.toad || 0) === 0 && can('toad') && spotHasRoom('spot_1')) {
+      pick = 'toad'; spotId = 'spot_1';
+    } else if ((counts.elephant || 0) === 0 && can('elephant') && spotHasRoom('spot_2')) {
+      pick = 'elephant'; spotId = 'spot_2';
+    } else if ((counts.deer || 0) === 0 && can('deer') && spotHasRoom('spot_2')) {
+      pick = 'deer'; spotId = 'spot_2';
+    } else if ((counts.nue || 0) === 0 && can('nue') && spotHasRoom('spot_2')) {
+      pick = 'nue'; spotId = 'spot_2';
+    } else if ((counts.ox || 0) === 0 && can('ox') && spotHasRoom('spot_3')) {
+      pick = 'ox'; spotId = 'spot_3';
+    } else if ((counts.serpent || 0) === 0 && can('serpent') && spotHasRoom('spot_3')) {
+      pick = 'serpent'; spotId = 'spot_3';
     } else if (can('dog')) {
-      pick = 'dog';
-      dest = { x: 4.4, z: -2.0 };
+      const open = this.spots.find((s) => s.slots.some((u) => !u || u.dead));
+      if (open) { pick = 'dog'; spotId = open.id; }
     }
 
-    if (pick && dest) {
-      this.setRallyWorldPoint(dest.x, dest.z);
-      this.summon(pick, false);
+    if (pick && spotId) {
+      this.summon(pick, false, spotId);
     }
   }
 
@@ -1084,7 +1256,32 @@ export class ShadowWatchGame {
     this.diorama.update(dt, this.elapsed);
     this.vfx.update(dt, this.elapsed);
 
-    if (this.status !== 'playing' || this.paused) return;
+    // スポット編成中・魔虚羅降臨先選択中・待機中でも召喚ポップ演出と待機アニメだけは滑らかに表示（戦闘時間は完全停止！）
+    if (this.status !== 'playing' || this.paused || this.isTimeFrozen()) {
+      for (const u of this.units) {
+        if (u.dead) continue;
+        u.summonProgress = Math.min(1, u.summonProgress + dt * 3.2);
+        if (u.swarmClones) {
+          for (const c of u.swarmClones) {
+            if (!c.dead) {
+              animateShikigami(c.mesh, dt, this.elapsed + c.hopPhase, {
+                attackAnim: 0,
+                summonProgress: u.summonProgress,
+                hitFlash: 0,
+              });
+            }
+          }
+        } else {
+          animateShikigami(u.mesh, dt, this.elapsed, {
+            attackAnim: 0,
+            summonProgress: u.summonProgress,
+            hitFlash: 0,
+          });
+        }
+        if (u.hpBar) u.hpBar.group.lookAt(this.camera.position);
+      }
+      return;
+    }
 
     // 戦闘中のみ緩やかに呪力回復（Wave間の準備タイム中は自然回復を止めて呪力インフレを防止）
     if (!this.waitingForNextWave) {
@@ -1397,8 +1594,8 @@ export class ShadowWatchGame {
             this._executeUnitAttack(u, this._pickCombatTarget(u, immediate), aliveEnemies, effKB);
           }
         } else {
-          // 4) 手動配置地点を守備（蝦蟇は水辺・水たまりから参道の敵を狙える半径を維持）
-          const guardLeash = u.typeId === 'ox' ? 11.5 : u.typeId === 'toad' ? 7.2 : 7.5;
+          // 4) スポット防衛（各スポットの担当範囲内に入った敵を迎撃し、終わったら陣へ戻る）
+          const guardLeash = u.spotLeash || (u.typeId === 'ox' ? 10.5 : u.typeId === 'toad' ? 7.8 : 8.2);
           const nearby = aliveEnemies.filter(
             (e) =>
               !e.dead &&
@@ -1803,9 +2000,42 @@ export class ShadowWatchGame {
 
     const curStage = STAGES[this.stageIndex] || STAGES[0];
     const curWave = curStage?.waves?.[this.stageWaveIndex];
+    const spotsSnap = this.spots.map((sp) => ({
+      id: sp.id,
+      label: sp.label,
+      key: sp.key,
+      name: sp.name,
+      shortHint: sp.shortHint,
+      isWaterSpot: sp.isWaterSpot,
+      isHighGroundSpot: sp.isHighGroundSpot,
+      max: MAX_PER_SPOT,
+      slots: sp.slots.map((u, idx) =>
+        u && !u.dead
+          ? {
+              slotIndex: idx,
+              unitId: u.id,
+              typeId: u.typeId,
+              name: u.spec.name,
+              icon: u.spec.icon,
+              hp: Math.max(0, Math.round(u.hp)),
+              maxHp: u.maxHp,
+              refund: Math.round((u.spec.cost || 0) * (u.summonedThisPause ? 1.0 : 0.5)),
+              isFullRefund: Boolean(u.summonedThisPause),
+              swarmAlive: u.swarmClones ? u.swarmClones.filter((c) => !c.dead).length : null,
+              swarmMax: u.swarmClones ? u.swarmClones.length : null,
+            }
+          : null
+      ),
+      filled: sp.slots.filter((u) => u && !u.dead).length,
+    }));
+
     return {
       status: this.status,
       paused: this.paused,
+      timeFrozen: this.isTimeFrozen(),
+      activeSpotId: this.activeSpotId,
+      mahoragaTargeting: this.mahoragaTargeting,
+      spots: spotsSnap,
       stageIndex: this.stageIndex,
       stageTotal: STAGES.length,
       stageName: curStage?.name || '最終段階',

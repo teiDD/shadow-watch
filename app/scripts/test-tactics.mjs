@@ -75,53 +75,52 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 2. Squad cap (MAX_SHIKIGAMI=8), Energy cap (MAX_ENERGY=180), Shrine spawn origin, & dismissSelectedUnits
+// 2. 3 Spots × max 3 slots per spot (4th in same spot blocked, 100% refund swap while paused, 3 spots = 9 total)
 {
   const g = makeGame();
   g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
+  g.openSpotFormation('spot_1');
+  const frozenOnOpen = g.isTimeFrozen() === true;
   g.energy = 180;
-  const ok1 = g.summon('rabbit');
-  const ok2 = g.summon('rabbit');
-  const ok3 = g.summon('dog');
-  const ok4 = g.summon('toad');
+  const ok1 = g.summon('rabbit', true, 'spot_1');
+  const ok2 = g.summon('dog', true, 'spot_1');
+  const ok3 = g.summon('toad', true, 'spot_1');
+  const blocked4thInSpot1 = g.summon('dog', true, 'spot_1') === false; // Max 3 per spot!
+  const energyBeforeRemove = g.energy;
+  // Removing a unit freshly placed during this freeze gives 100% refund & frees the slot
+  const removed = g.removeFromSpot('spot_1', 2); // Toad (cost 45)
+  const refundedFull = g.energy === energyBeforeRemove + 45;
+  const okReplace = g.summon('dog', true, 'spot_1');
+  // Spot 2 can independently hold up to 3 units too
+  g.openSpotFormation('spot_2');
   g.energy = 180;
-  const ok5 = g.summon('elephant');
-  g.energy = 180;
-  const ok6 = g.summon('dog');
-  const ok7 = g.summon('dog');
-  const ok8 = g.summon('dog');
-  const blocked9th = g.summon('dog') === false; // Hit 8/8 squad cap!
-  const allFromShrine = g.units.every((u) => Math.hypot(u.mesh.position.x - 8.6, u.mesh.position.z - -6.4) < 1.6);
-  // Dismiss 1 selected unit to free a slot & receive partial refund
-  g.selectUnit(g.units[0]);
-  const dismissed = g.dismissSelectedUnits();
-  const canSummonAgain = g.summon('dog') === true;
+  const okSpot2 = g.summon('elephant', true, 'spot_2');
+  g.closeSpotFormation();
   check(
-    '2. Squad cap (8/8 blocks 9th, dismiss frees slot) & all spawn from Main Shrine courtyard',
-    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && blocked9th && dismissed === 1 && canSummonAgain && g.getActiveNormalCount() === 8 && allFromShrine,
-    `active=${g.getActiveNormalCount()}/8, blocked9th=${blocked9th}, dismissed=${dismissed}`
+    '2. 3 Spots × 3-unit cap (blocks 4th in same spot, 100% swap refund while frozen, independent Spot 2)',
+    frozenOnOpen && ok1 && ok2 && ok3 && blocked4thInSpot1 && removed && refundedFull && okReplace && okSpot2 && g.getActiveNormalCount() === 4 && !g.isTimeFrozen(),
+    `spot1=${g.getSpot('spot_1').slots.filter(Boolean).length}/3, spot2=${g.getSpot('spot_2').slots.filter(Boolean).length}/3, refundedFull=${refundedFull}`
   );
 }
 
-// 3. Elephant RTS move onto natural Central Mossy Terrace -> climbs sloped hill Y, +35% range, +25% KB, melee immunity
+// 3. Elephant placed on Spot 2 (苔むす高台) gets automatic High Ground (+35% range hits 7.6u, 56 dmg, >3.6u KB, melee-immune)
 {
   const g = makeGame();
   g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 260;
-  g.summon('elephant');
+  g.energy = 180;
+  g.summon('elephant', true, 'spot_2');
   const ele = g.units[0];
-  // Command Elephant onto natural Central Mossy Terrace (4.0, 5.0)
-  g.selectUnit(ele);
-  g.commandSelectedUnits(4.0, 5.0);
-  // Let Elephant march from Shrine (8.6, -6.4) up onto Central Mossy Terrace (4.0, 5.0)
-  for (let i = 0; i < 160; i++) g.update(0.05); // 8s march
+  // Spot 2 slot 0 is elevated on Central Mossy Terrace!
+  ele.mesh.position.set(4.0, g.diorama.getGroundY(4.0, 5.0) + 0.04, 5.0);
+  ele.assignedPos.copy(ele.mesh.position);
+  g.update(0.05);
   const arrivedHG = ele.onHighGround && ele.mesh.position.y > 1.5;
 
-  // Put melee enemy below on the southern straight road at (5.8, 12.4) — distance from (4.0, 5.0) = hypot(1.8, 7.4) = 7.62u (> base 6.0u, < HG 8.1u!)
+  // Put melee enemy below on the southern straight road at (5.8, 12.4) — distance from (4.0, 5.0) = 7.62u (> base 6.2u, < HG 8.37u!)
   g._spawnEnemy('melee');
   const m = g.enemies[0];
   m.mesh.position.set(5.8, g.diorama.getGroundY(5.8, 12.4) + 0.04, 12.4);
@@ -131,7 +130,7 @@ function check(name, ok, detail = '') {
   ele.cooldown = 0;
   g.update(0.05);
   const dmgDealt = hpBefore - m.hp;
-  const pushed = xBefore - m.mesh.position.x; // Pushed west back toward wp4 (-1.2, 12.4)!
+  const pushed = xBefore - m.mesh.position.x;
 
   // Melee enemy right beside the hillside cannot hit Elephant standing on the elevated crest!
   g._spawnEnemy('melee');
@@ -142,7 +141,7 @@ function check(name, ok, detail = '') {
   const meleeImmune = ele.hp === eleHpBefore;
 
   check(
-    '3. Elephant climbs natural mossy hill (+35% range hits 7.6u, powerhouse 56 dmg, +25% KB >3.6u, melee-immune)',
+    '3. Elephant on Spot 2 High Ground (+35% range hits 7.6u, powerhouse 56 dmg, +25% KB >3.6u, melee-immune)',
     arrivedHG && dmgDealt === 56 && pushed > 3.6 && meleeImmune,
     `y=${ele.mesh.position.y.toFixed(2)}, dmg=${dmgDealt}, kb=${pushed.toFixed(2)}u, meleeImmune=${meleeImmune}`
   );
@@ -193,28 +192,26 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 5. Nue launches from Shrine, relocates circular orbit on RTS command, immune to melee
+// 5. Nue orbits its assigned Spot center cleanly & stays melee-immune
 {
   const g = makeGame();
   g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 200;
-  g.summon('nue');
+  g.energy = 180;
+  g.summon('nue', true, 'spot_2');
   const nue = g.units[0];
-  g.selectUnit(nue);
-  g.commandSelectedUnits(6.4, 8.6);
-  // Fly over & orbit for 5s
-  for (let i = 0; i < 100; i++) g.update(0.05);
-  const rAfter = Math.hypot(nue.mesh.position.x - 6.4, nue.mesh.position.z - 8.6);
+  // Orbit around Spot 2 (4.0, 5.0) for 3s
+  for (let i = 0; i < 60; i++) g.update(0.05);
+  const rAfter = Math.hypot(nue.mesh.position.x - 4.0, nue.mesh.position.z - 5.0);
   g._spawnEnemy('melee');
   const m = g.enemies[0];
   m.mesh.position.copy(nue.mesh.position);
   const hpBefore = nue.hp;
   for (let i = 0; i < 30; i++) g.update(0.05);
   check(
-    '5. Nue relocates orbit center on command & stays melee-immune',
-    Math.abs(rAfter - nue.orbitRadius) < 0.2 && nue.hp === hpBefore,
+    '5. Nue orbits assigned Spot 2 center & stays melee-immune',
+    Math.abs(rAfter - nue.orbitRadius) < 0.25 && nue.hp === hpBefore,
     `orbitR=${rAfter.toFixed(2)}/${nue.orbitRadius}, hp=${nue.hp}/${hpBefore}`
   );
 }
@@ -248,7 +245,7 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 7. Mahoraga 10s solo vs Final Stage Boss (~1/3 of Boss HP, NOT invulnerable)
+// 7. Mahoraga Drop-Point Selection (freezes time), Exclusive Free Movement, & 10s solo ~1/3 Final Boss HP
 {
   const g = makeGame();
   g.unlockAllShikigami();
@@ -257,14 +254,21 @@ function check(name, ok, detail = '') {
   g.spawnQueue = [];
   g._spawnEnemy('boss_mahoraga');
   const boss = g.enemies[0];
-  boss.mesh.position.set(6.8, g.diorama.getGroundY(6.8, -6.1) + 0.04, -6.1); // Approaching Main Shrine stairs
+  boss.mesh.position.set(6.8, g.diorama.getGroundY(6.8, -6.1) + 0.04, -6.1);
   boss.wpIndex = 11;
   const bossMax = boss.maxHp;
 
-  const okSummon = g.summon('mahoraga');
+  // Step A: Trigger Mahoraga -> enters drop-point selection & freezes battle time!
+  const enteredTarget = g.summon('mahoraga') && g.mahoragaTargeting === true && g.isTimeFrozen() === true;
+  // Step B: Click chosen drop location right beside Boss (5.6, -5.6) -> drops directly there & resumes!
+  const dropped = g.confirmMahoragaDrop(5.6, -5.6);
   const maho = g.mahoragaUnit;
+  const droppedAtChosen = maho && Math.hypot(maho.mesh.position.x - 5.6, maho.mesh.position.z - -5.6) < 0.15;
   const mahoMax = maho.maxHp;
   let mahoMinHp = mahoMax;
+
+  // Verify free-move command works for Mahoraga (and does NOT work when only normal Spot unit is present)
+  const freeMoved = g.commandMahoragaMove(6.5, -5.9);
 
   for (let i = 0; i < 204; i++) {
     g.update(0.05);
@@ -277,9 +281,9 @@ function check(name, ok, detail = '') {
   const mahoReturned = g.mahoragaUnit === null;
 
   check(
-    '7. Mahoraga 10s solo shaves ~1/3 (24-38%) of Final Boss HP, takes damage, & returns after 10s',
-    okSummon && pct >= 24 && pct <= 38 && mahoTookDamage && mahoReturned && !boss.dead,
-    `bossDmg=${bossDmg}/${bossMax} (${pct.toFixed(1)}%), mahoMinHp=${mahoMinHp}/${mahoMax}, returned=${mahoReturned}`
+    '7. Mahoraga drop-point targeting + free move + 10s solo shaves ~1/3 (24-38%) of Final Boss HP & returns',
+    enteredTarget && dropped && droppedAtChosen && freeMoved && pct >= 24 && pct <= 38 && mahoTookDamage && mahoReturned && !boss.dead,
+    `droppedAtChosen=${droppedAtChosen}, bossDmg=${bossDmg}/${bossMax} (${pct.toFixed(1)}%), mahoMinHp=${mahoMinHp}/${mahoMax}`
   );
 }
 
@@ -332,31 +336,37 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 10. Default auto-march along the S-curve road after summon, with manual repositioning override
+// 10. Spot Formation Mode freezes battle time completely (for calm camera gesture summoning) & Spot units cannot free-move
 {
   const g = makeGame();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 200;
-  g._spawnEnemy('melee');
+  g._spawnEnemy('s_dog');
   const enemy = g.enemies[0];
-  const eHp0 = enemy.hp;
+  const ex0 = enemy.mesh.position.x;
+  const ez0 = enemy.mesh.position.z;
+  const eEnergy0 = g.energy;
 
-  // Summon Divine Dog with NO manual move command -> must auto-march down the road & engage enemy!
-  g.summon('dog');
+  // Open Spot 1 -> battle time MUST freeze completely while allowing calm summoning!
+  g.openSpotFormation('spot_1');
+  for (let i = 0; i < 80; i++) g.update(0.05); // 4 seconds passed in real time
+  const enemyFrozen = enemy.mesh.position.x === ex0 && enemy.mesh.position.z === ez0;
+  const energyFrozen = g.energy === eEnergy0;
+  const summonedWhileFrozen = g.summon('dog', true, 'spot_1');
+
+  // Normal Spot unit cannot be free-moved (only Mahoraga can free-move!)
   const dog = g.units[0];
-  for (let i = 0; i < 200; i++) g.update(0.05); // 10s auto-road march & intercept
-  const autoMarched = dog.autoRoadPatrol === true && dog.roadWpIndex < 8;
-  const engaged = enemy.hp < eHp0 || enemy.dead;
-
-  // Manual command overrides auto-patrol and holds player-chosen position
   g.selectUnit(dog);
-  g.commandSelectedUnits(1.6, -1.4);
-  const manualSwitched = dog.autoRoadPatrol === false && dog.manualPositioned === true;
+  const normalMoveBlocked = g.commandSelectedUnits(0, 0) === false;
+
+  // Closing Spot Formation resumes battle time -> enemy immediately moves again!
+  g.closeSpotFormation();
+  for (let i = 0; i < 20; i++) g.update(0.05);
+  const enemyResumed = Math.hypot(enemy.mesh.position.x - ex0, enemy.mesh.position.z - ez0) > 0.5;
   check(
-    '10. Summoned shikigami auto-march along S-curve road & fight (manual command overrides cleanly)',
-    autoMarched && engaged && manualSwitched,
-    `wpIdx=${dog.roadWpIndex}, enemyDmg=${eHp0 - enemy.hp}, manualSwitched=${manualSwitched}`
+    '10. Spot Formation freezes enemy/energy time for calm gesture summoning, blocks non-Mahoraga free-move, & resumes cleanly',
+    enemyFrozen && energyFrozen && summonedWhileFrozen && normalMoveBlocked && enemyResumed,
+    `enemyFrozen=${enemyFrozen}, energyFrozen=${energyFrozen}, summonedWhileFrozen=${summonedWhileFrozen}, normalMoveBlocked=${normalMoveBlocked}, resumed=${enemyResumed}`
   );
 }
 
@@ -367,7 +377,8 @@ function check(name, ok, detail = '') {
   g.energy = 300;
   const blockedElephant = g.summon('elephant') === false;
   const blockedRabbit = g.summon('rabbit') === false;
-  const dogOk = g.summon('dog') === true;
+  const dogOk = g.summon('dog', true, 'spot_1') === true;
+  g.closeSpotFormation();
   const onlyDogInit = g.unlockedIds.size === 1 && g.unlockedIds.has('dog');
 
   // Jump to Stage 1 Wave 3 (Boss wave) and clear all spawned enemies including boss_rabbit
@@ -426,26 +437,26 @@ function check(name, ok, detail = '') {
     bossRab.mesh.userData.isShikigamiEnemy === true &&
     bossRab.mesh.userData.enemyScale >= 1.75;
 
-  // Verify tiered cost-power curve & energy cap (180)
+  // Verify tiered cost-power curve & caps (180 energy / 3 spots × 3 = 9)
   g.unlockAllShikigami();
   g.energy = 180;
-  g.summon('dog');
+  g.summon('dog', true, 'spot_1');
   const dogSpent = 180 - g.energy;
   g.energy = 180;
-  g.summon('elephant');
+  g.summon('elephant', true, 'spot_2');
   const eleSpent = 180 - g.energy;
   g.energy = 180;
-  g.summon('ox');
+  g.summon('ox', true, 'spot_3');
   const oxSpent = 180 - g.energy;
-  const costsOk = dogSpent === 25 && eleSpent === 145 && oxSpent === 150 && g.getSnapshot().maxEnergy === 180 && g.getSnapshot().maxUnits === 8;
+  const costsOk = dogSpent === 25 && eleSpent === 145 && oxSpent === 150 && g.getSnapshot().maxEnergy === 180 && g.getSnapshot().maxUnits === 9;
   const eleSpec = g.units.find((u) => u.typeId === 'elephant').spec;
   const oxSpec = g.units.find((u) => u.typeId === 'ox').spec;
   const powerOk = eleSpec.hp >= 420 && eleSpec.damage >= 55 && oxSpec.hp >= 400 && oxSpec.damage >= 68;
 
   check(
-    '13. Shadow Enemy Shikigami & Giant Boss models (>=1.75x) + Dog(25) vs Elephant(145)/Ox(150) & caps(180/8)',
+    '13. Shadow Enemy Shikigami & Giant Boss models (>=1.75x) + Dog(25) vs Elephant(145)/Ox(150) & caps(180 / 3x3=9)',
     modelsOk && costsOk && powerOk,
-    `bossScale=${bossRab.mesh.userData.enemyScale}, costs=${dogSpent}/${eleSpent}/${oxSpent}, caps=180/8`
+    `bossScale=${bossRab.mesh.userData.enemyScale}, costs=${dogSpent}/${eleSpent}/${oxSpent}, caps=180/9`
   );
 }
 
@@ -456,7 +467,8 @@ function check(name, ok, detail = '') {
   g.startBattle();
   g.spawnQueue = [];
   g.energy = 100;
-  g.summon('rabbit');
+  g.summon('rabbit', true, 'spot_1');
+  g.closeSpotFormation();
   const rab = g.units[0];
   const singleSlot = g.getActiveNormalCount() === 1 && rab.swarmClones.length === 8;
 
@@ -492,7 +504,8 @@ function check(name, ok, detail = '') {
   g2.startBattle();
   g2.spawnQueue = [];
   g2.energy = 100;
-  g2.summon('rabbit');
+  g2.summon('rabbit', true, 'spot_1');
+  g2.closeSpotFormation();
   const rab2 = g2.units[0];
   g2._spawnEnemy('boss_ox');
   const bOx = g2.enemies[0];

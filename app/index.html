@@ -19,11 +19,11 @@
     <span class="sep"></span>
     <span class="energy-chip" title="呪力（上限180・戦闘中の緩やかな回復＋敵撃破で増加）">
       <span class="energy-ico">⚡</span>
-      <strong id="energyVal">65/180</strong>
+      <strong id="energyVal">75/180</strong>
       <span class="mini-bar"><span id="energyFill" class="mini-bar-fill"></span></span>
     </span>
     <span class="sep"></span>
-    <span class="meta-chip" title="展開中の式神数（最大8体・選択してBackspaceで影へ帰還可）">式 <strong id="unitsVal">0/8</strong></span>
+    <span class="meta-chip" title="3スポット合計の配置数（1陣最大3体 × 3陣 = 最大9体）">陣 <strong id="unitsVal">0/9</strong></span>
     <span class="meta-chip" title="祓除した呪霊数">祓 <strong id="killsVal">0</strong></span>
   </header>
 
@@ -40,10 +40,15 @@
 
   <div id="selectBox" class="select-box hidden"></div>
 
-  <!-- Center-Top: Ready Start Pill, Next-Wave Early Bonus Bar & Mahoraga Active Timer -->
+  <!-- Center-Top: Ready Start Pill, Next-Wave Early Bonus Bar, Mahoraga Targeting & Active Timer -->
   <div id="readyPill" class="ready-pill">
     <button id="btnStartWave" class="start-btn" type="button">▶ 開戦 <kbd>Space</kbd></button>
-    <span class="ready-hint">第1段階は玉犬のみ解放 · 段階ボス調伏で新式神解放 · 出撃後は道沿い自動行軍（クリックで個別配置も可）</span>
+    <span class="ready-hint">3つの陣をクリックして各3体まで編成（編成中は時間停止・カメラ手印でゆっくり召喚可） · 魔虚羅のみ降臨先選択＆自由移動</span>
+  </div>
+
+  <div id="mahoragaTargetBanner" class="maho-target-banner hidden">
+    <span>☸️ <strong>魔虚羅・降臨地点を選択</strong>（⏸ 時間停止中 — マップの好きな場所をクリック）</span>
+    <button id="btnCancelMahoTarget" class="maho-cancel-btn" type="button">キャンセル <kbd>Esc</kbd></button>
   </div>
 
   <div id="nextWaveBar" class="next-wave-bar hidden">
@@ -94,9 +99,22 @@
     </div>
   </section>
 
-  <!-- Bottom-Center: Zone / Selection Indicator + Compact Icon-Only Shikigami Dock -->
+  <!-- Bottom-Center: Spot Formation Tray (Time-Freeze) + 3-Spot Selector Bar + Shikigami Dock -->
   <footer class="dock-wrap">
-    <div id="zonePill" class="zone-pill">📍 本殿前広場</div>
+    <div id="spotFormationTray" class="spot-tray hidden">
+      <div class="spot-tray-head">
+        <div class="spot-tray-title">
+          <span class="freeze-badge">⏸ 時間停止中</span>
+          <strong id="spotTrayName">壱・水辺の関</strong>
+          <span id="spotTrayHint" class="spot-tray-hint">遣水・木橋前</span>
+        </div>
+        <button id="btnCloseSpotTray" class="spot-done-btn" type="button">▶ 編成完了・再開 <kbd>Space</kbd></button>
+      </div>
+      <div id="spotSlotList" class="spot-slot-list"></div>
+    </div>
+
+    <div id="spotBar" class="spot-bar" role="group" aria-label="式神配置スポット"></div>
+    <div id="zonePill" class="zone-pill hidden"></div>
     <div id="shikigamiDock" class="shikigami-dock" role="toolbar" aria-label="式神召喚"></div>
   </footer>
 
@@ -111,7 +129,7 @@
         </div>
         <button id="btnCloseGuide" class="mini-close" type="button" title="閉じる (H / Esc)">✕</button>
       </div>
-      <p id="guideSub" class="guide-sub">本殿から召喚（最大8体・呪力上限180）→ クリック/ドラッグ枠で選択 → 移動指示（Backspaceで影へ帰還 / Q全選択 / Tab切替 / WASD視点移動）</p>
+      <p id="guideSub" class="guide-sub">3つの陣（各3体まで）をクリックして時間停止中にゆっくり組み合わせ編成（カメラ手印／1〜8召喚） · 魔虚羅(9)のみ降臨地点選択＆自由移動</p>
       <div id="guideGrid" class="guide-grid"></div>
       <div id="enemyGrid" class="guide-grid hidden"></div>
     </div>

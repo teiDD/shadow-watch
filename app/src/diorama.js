@@ -7,6 +7,7 @@
 // - Giant shadow-casting Golden Beacon Watchtower atop the NE Sacred Shrine plateau + warm flickering braziers & cyan wisps
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FORMATION_SPOTS } from './config.js';
 import {
   texturedMaterial,
   proceduralTextures,
@@ -1518,16 +1519,123 @@ export function createShrineDiorama() {
 
   const shrineY = getGroundY(SHRINE_SPAWN_XZ.x, SHRINE_SPAWN_XZ.z);
 
+  // --- 3つの式神召喚スポット（神聖な結界陣＋3スロットの視覚印） ---
+  const spotVisuals = [];
+  for (const sp of FORMATION_SPOTS) {
+    const sg = new THREE.Group();
+    const sy = getGroundY(sp.x, sp.z) + 0.09;
+    sg.position.set(sp.x, sy, sp.z);
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: sp.isHighGroundSpot ? 0x9b7aff : sp.isWaterSpot ? 0x52d6ff : 0xb08cff,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.88, 2.22, 32), outerMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    sg.add(outerRing);
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xe6d6ff,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerRing = new THREE.Mesh(new THREE.RingGeometry(1.12, 1.24, 24), innerMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.01;
+    sg.add(innerRing);
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: sp.isHighGroundSpot ? 0x5d3ec4 : sp.isWaterSpot ? 0x1b7c9c : 0x623db8,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const fillDisk = new THREE.Mesh(new THREE.CircleGeometry(1.88, 28), fillMat);
+    fillDisk.rotation.x = -Math.PI / 2;
+    fillDisk.position.y = -0.01;
+    sg.add(fillDisk);
+
+    // 3つのスロット位置インジケータ（式神が埋まると鮮やかに点灯）
+    const slotPips = [];
+    for (const off of sp.slotOffsets) {
+      const pipMat = new THREE.MeshBasicMaterial({
+        color: 0x7b88a8,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const pip = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.38, 16), pipMat);
+      pip.rotation.x = -Math.PI / 2;
+      const py = getGroundY(sp.x + off.x, sp.z + off.z) - sy + 0.1;
+      pip.position.set(off.x, py, off.z);
+      sg.add(pip);
+      slotPips.push({ mesh: pip, mat: pipMat });
+    }
+
+    group.add(sg);
+    spotVisuals.push({
+      id: sp.id,
+      spec: sp,
+      group: sg,
+      outerRing,
+      outerMat,
+      innerRing,
+      innerMat,
+      fillMat,
+      slotPips,
+      isActive: false,
+      filledCount: 0,
+    });
+  }
+
+  // --- 魔虚羅・降臨地点ターゲットレティクル（降臨場所選択中のみ表示） ---
+  const mahoragaDropRing = new THREE.Group();
+  mahoragaDropRing.visible = false;
+  const dropOuter = new THREE.Mesh(
+    new THREE.RingGeometry(1.75, 2.15, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffc857, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false })
+  );
+  dropOuter.rotation.x = -Math.PI / 2;
+  const dropInner = new THREE.Mesh(
+    new THREE.RingGeometry(0.65, 0.85, 24),
+    new THREE.MeshBasicMaterial({ color: 0xff3f6c, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false })
+  );
+  dropInner.rotation.x = -Math.PI / 2;
+  dropInner.position.y = 0.02;
+  const dropDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.75, 32),
+    new THREE.MeshBasicMaterial({ color: 0xff3b5c, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false })
+  );
+  dropDisc.rotation.x = -Math.PI / 2;
+  mahoragaDropRing.add(dropOuter, dropInner, dropDisc);
+  group.add(mahoragaDropRing);
+
+  // 旧rallyRingは不要になったため非表示化（互換APIは残す）
+  if (rallyRing) rallyRing.visible = false;
+
   return {
     group,
-    pads: [],
+    pads: spotVisuals,
+    spots: FORMATION_SPOTS,
     bonfires,
     bonfireLights,
     highGrounds: SCENIC_HILLS,
     puddles: PUDDLES,
     shrineSpawnPos: new THREE.Vector3(SHRINE_SPAWN_XZ.x, shrineY, SHRINE_SPAWN_XZ.z),
     pathWaypoints: PATH_XZ.map(([x, z]) => new THREE.Vector3(x, getGroundY(x, z) + 0.04, z)),
-    isWaterArea,
+    isWaterArea(x, z) {
+      if (isWaterArea(x, z)) return true;
+      // 第一の陣（水辺の関）は遣水沿いの湿潤水辺として扱う
+      const s1 = FORMATION_SPOTS[0];
+      return Math.hypot(x - s1.x, z - s1.z) <= s1.radius + 0.8;
+    },
     isHighGround,
     getHighGroundAt,
     getGroundY,
@@ -1536,8 +1644,57 @@ export function createShrineDiorama() {
       const y = getGroundY(vec3.x, vec3.z) + 0.06;
       rallyRing.position.set(vec3.x, y, vec3.z);
     },
-    setSelectedPad() {},
+    setSpotStates(activeSpotId, spotSlotsMap = {}) {
+      for (const sv of spotVisuals) {
+        sv.isActive = sv.id === activeSpotId;
+        const slots = spotSlotsMap[sv.id] || [null, null, null];
+        let filled = 0;
+        for (let i = 0; i < sv.slotPips.length; i++) {
+          const occ = Boolean(slots[i]);
+          if (occ) filled++;
+          sv.slotPips[i].mat.color.setHex(occ ? 0x56f0a5 : sv.isActive ? 0xffd670 : 0x7b88a8);
+          sv.slotPips[i].mat.opacity = occ ? 0.92 : sv.isActive ? 0.72 : 0.42;
+        }
+        sv.filledCount = filled;
+        if (sv.isActive) {
+          sv.outerMat.color.setHex(0xffd466);
+          sv.outerMat.opacity = 0.96;
+          sv.fillMat.color.setHex(0xffb84d);
+          sv.fillMat.opacity = 0.28;
+        } else if (filled >= 3) {
+          sv.outerMat.color.setHex(0x56f0a5);
+          sv.outerMat.opacity = 0.76;
+          sv.fillMat.color.setHex(0x28996a);
+          sv.fillMat.opacity = 0.18;
+        } else {
+          sv.outerMat.color.setHex(sv.spec.isHighGroundSpot ? 0x9b7aff : sv.spec.isWaterSpot ? 0x52d6ff : 0xb08cff);
+          sv.outerMat.opacity = 0.68;
+          sv.fillMat.color.setHex(sv.spec.isHighGroundSpot ? 0x5d3ec4 : sv.spec.isWaterSpot ? 0x1b7c9c : 0x623db8);
+          sv.fillMat.opacity = 0.14;
+        }
+      }
+    },
+    setMahoragaDropReticle(visible, vec3 = null) {
+      mahoragaDropRing.visible = Boolean(visible);
+      if (visible && vec3) {
+        mahoragaDropRing.position.set(vec3.x, getGroundY(vec3.x, vec3.z) + 0.12, vec3.z);
+      }
+    },
+    setSelectedPad(id) {
+      for (const sv of spotVisuals) sv.isActive = sv.id === id;
+    },
     update(dt, elapsed) {
+      for (const sv of spotVisuals) {
+        sv.innerRing.rotation.z = elapsed * (sv.isActive ? 0.95 : 0.25);
+        const pulse = sv.isActive ? 1.0 + Math.sin(elapsed * 5.2) * 0.045 : 1.0;
+        sv.outerRing.scale.set(pulse, pulse, 1);
+      }
+      if (mahoragaDropRing.visible) {
+        dropOuter.rotation.z = elapsed * 1.4;
+        dropInner.rotation.z = -elapsed * 2.2;
+        const p = 1.0 + Math.sin(elapsed * 7.0) * 0.06;
+        mahoragaDropRing.scale.set(p, 1, p);
+      }
       for (const bf of bonfires) {
         const f =
           0.86 +

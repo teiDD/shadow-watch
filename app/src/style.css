@@ -211,7 +211,7 @@ html, body {
 /* Brief Non-Blocking Toasts */
 .toast-stack {
   position: fixed;
-  bottom: 156px;
+  top: 102px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 23;
@@ -670,6 +670,215 @@ html, body {
 }
 .end-card p { font-size: 12.5px; color: #cad6f2; line-height: 1.5; }
 
+/* --- 3-Spot Selector Bar & Time-Freeze Formation Tray --- */
+.spot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: auto;
+  flex-wrap: wrap;
+}
+.spot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(14, 18, 32, 0.86);
+  border: 1px solid rgba(162, 188, 255, 0.28);
+  color: #dce6ff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.spot-pill:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 214, 112, 0.72);
+  background: rgba(28, 34, 58, 0.94);
+}
+.spot-pill.active {
+  border-color: #ffd466;
+  background: linear-gradient(135deg, rgba(84, 58, 16, 0.94), rgba(42, 30, 14, 0.94));
+  color: #fff3c7;
+  box-shadow: 0 0 16px rgba(255, 212, 102, 0.34);
+}
+.spot-pill.full:not(.active) {
+  border-color: rgba(86, 240, 165, 0.55);
+}
+.spot-key {
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #9fb5e6;
+  font-family: ui-monospace, monospace;
+}
+.spot-count {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #a9e9ff;
+}
+.spot-pill.full .spot-count {
+  background: rgba(86, 240, 165, 0.2);
+  color: #82ffbe;
+}
+
+.spot-tray {
+  width: min(580px, calc(100vw - 24px));
+  padding: 7px 10px;
+  border-radius: 13px;
+  background: rgba(12, 16, 28, 0.92);
+  border: 1px solid rgba(255, 212, 102, 0.58);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56), 0 0 20px rgba(255, 200, 87, 0.16);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.spot-tray.hidden { display: none; }
+.spot-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.spot-tray-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #f4f7ff;
+  flex-wrap: wrap;
+}
+.freeze-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 204, 77, 0.2);
+  border: 1px solid rgba(255, 212, 102, 0.62);
+  color: #ffe399;
+}
+.spot-tray-hint {
+  font-size: 11px;
+  color: #9cb4e0;
+}
+.spot-done-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(98, 242, 178, 0.72);
+  background: linear-gradient(135deg, rgba(38, 126, 94, 0.94), rgba(24, 92, 74, 0.94));
+  color: #e8fff5;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.spot-done-btn:hover { filter: brightness(1.12); }
+.spot-slot-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.spot-slot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(162, 188, 255, 0.3);
+  min-height: 36px;
+}
+.spot-slot-card.filled {
+  border-style: solid;
+  border-color: rgba(124, 224, 255, 0.44);
+  background: rgba(24, 34, 58, 0.88);
+}
+.slot-empty-txt {
+  width: 100%;
+  text-align: center;
+  font-size: 10.5px;
+  color: #8ca0c8;
+}
+.slot-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.slot-ico { font-size: 18px; line-height: 1; }
+.slot-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.slot-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #eef3ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.slot-hp {
+  font-size: 10px;
+  color: #8fe8b9;
+}
+.slot-remove-btn {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 110, 138, 0.55);
+  background: rgba(96, 22, 42, 0.72);
+  color: #ffd0db;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.slot-remove-btn:hover { background: rgba(154, 34, 64, 0.92); }
+
+/* --- Mahoraga Drop-Point Selection Banner --- */
+.maho-target-banner {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(64, 14, 32, 0.94), rgba(32, 16, 46, 0.94));
+  border: 1px solid rgba(255, 200, 87, 0.85);
+  box-shadow: 0 8px 28px rgba(255, 45, 92, 0.32);
+  color: #fff1cf;
+  font-size: 12.5px;
+  backdrop-filter: blur(12px);
+}
+.maho-target-banner.hidden { display: none; }
+.maho-cancel-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+.maho-cancel-btn:hover { background: rgba(255, 255, 255, 0.22); }
+
+@media (max-width: 540px) {
+  .spot-slot-list { grid-template-columns: 1fr; }
+}
 @media (max-width: 900px) {
   .ready-hint { display: none; }
   .shiki-btn { width: 40px; height: 46px; }

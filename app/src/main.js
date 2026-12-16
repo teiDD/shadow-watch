@@ -110,6 +110,14 @@ const mahoBanner = document.getElementById('mahoragaBanner');
 const mahoMeta = document.getElementById('mahoMeta');
 const mahoTimer = document.getElementById('mahoTimer');
 const mahoFill = document.getElementById('mahoFill');
+const mahoTargetBanner = document.getElementById('mahoragaTargetBanner');
+const btnCancelMahoTarget = document.getElementById('btnCancelMahoTarget');
+const spotFormationTray = document.getElementById('spotFormationTray');
+const spotTrayName = document.getElementById('spotTrayName');
+const spotTrayHint = document.getElementById('spotTrayHint');
+const btnCloseSpotTray = document.getElementById('btnCloseSpotTray');
+const spotSlotList = document.getElementById('spotSlotList');
+const spotBar = document.getElementById('spotBar');
 const zonePill = document.getElementById('zonePill');
 const endModal = document.getElementById('endModal');
 const endTitle = document.getElementById('endTitle');
@@ -143,7 +151,12 @@ const game = new ShadowWatchGame({
   sound,
   onToast: pushToast,
   onUIUpdate(snap) {
-    if (snap.status === 'ready') {
+    if (snap.mahoragaTargeting) {
+      waveBadge.textContent = '☸️ 魔虚羅・降臨先選択中 (時間停止)';
+    } else if (snap.activeSpotId) {
+      const act = (snap.spots || []).find((s) => s.id === snap.activeSpotId);
+      waveBadge.textContent = `⏸ 編成中 · ${act ? `${act.label}・${act.name}` : ''} (時間停止)`;
+    } else if (snap.status === 'ready') {
       waveBadge.textContent = `第1段階 待機中 (全${snap.stageTotal}段階)`;
     } else if (snap.paused) {
       waveBadge.textContent = `一時停止 · 第${snap.stageIndex + 1}段階 ${snap.stageWaveIndex + 1}/${snap.stageWaveTotal}波`;
@@ -161,10 +174,11 @@ const game = new ShadowWatchGame({
     unitsVal.classList.toggle('at-cap', atCap);
     killsVal.textContent = String(snap.kills);
 
-    readyPill.classList.toggle('hidden', snap.status !== 'ready');
+    readyPill.classList.toggle('hidden', snap.status !== 'ready' || Boolean(snap.activeSpotId) || Boolean(snap.mahoragaTargeting));
+    mahoTargetBanner.classList.toggle('hidden', !snap.mahoragaTargeting);
 
-    // Wave間・段階間の休憩タイム＆「今すぐ次のWave」早期呪力ボーナスバー
-    const showNextBar = snap.status === 'playing' && snap.waitingForNextWave;
+    // Wave間・段階間の休憩タイム＆「今すぐ次のWave」早期呪力ボーナスバー（時間停止編成中は隠す）
+    const showNextBar = snap.status === 'playing' && snap.waitingForNextWave && !snap.timeFrozen;
     nextWaveBar.classList.toggle('hidden', !showNextBar);
     if (showNextBar) {
       if (snap.waitingKind === 'stage') {
@@ -176,22 +190,88 @@ const game = new ShadowWatchGame({
       }
     }
 
-    const isRunning = snap.status === 'playing' && !snap.paused;
+    const isRunning = snap.status === 'playing' && !snap.paused && !snap.timeFrozen;
     btnPlayPause.textContent = isRunning ? '⏸' : '▶';
-    btnPlayPause.classList.toggle('primary', snap.status === 'ready' || snap.paused);
+    btnPlayPause.classList.toggle('primary', snap.status === 'ready' || snap.paused || snap.timeFrozen);
     btnPlayPause.classList.toggle('active', isRunning);
 
     btnAuto.classList.toggle('active', snap.autoPlay);
 
-    if (snap.selectedCount > 0) {
-      zonePill.textContent = `🎯 ${snap.selectedSummary}`;
+    // 3つの召喚スポット選択バーを描画（innerHTML再生成せずDOM参照更新でクリック落ち防止）
+    const spots = snap.spots || [];
+    if (spotBar.children.length !== spots.length) {
+      spotBar.innerHTML = '';
+      for (const sp of spots) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'spot-pill';
+        b.dataset.spotId = sp.id;
+        b.innerHTML = `<span class="spot-key">${sp.key.toUpperCase()}</span><span class="spot-lbl">${sp.label}・${sp.name}</span><span class="spot-count">0/${sp.max}</span>`;
+        b.addEventListener('click', () => {
+          if (game.activeSpotId === sp.id) {
+            game.closeSpotFormation();
+          } else {
+            game.openSpotFormation(sp.id);
+          }
+        });
+        spotBar.appendChild(b);
+      }
+    }
+    spots.forEach((sp, idx) => {
+      const b = spotBar.children[idx];
+      if (!b) return;
+      b.classList.toggle('active', snap.activeSpotId === sp.id);
+      b.classList.toggle('full', sp.filled >= sp.max);
+      b.title = `[${sp.key.toUpperCase()}] ${sp.label}・${sp.name} — ${sp.shortHint}（クリックで時間停止して3体編成）`;
+      const cnt = b.querySelector('.spot-count');
+      if (cnt) cnt.textContent = `${sp.filled}/${sp.max}`;
+    });
+
+    // スポット編成トレイ（選択中スポットの3枠を表示・時間停止中！）
+    const activeSpot = spots.find((s) => s.id === snap.activeSpotId) || null;
+    spotFormationTray.classList.toggle('hidden', !activeSpot);
+    if (activeSpot) {
+      spotTrayName.textContent = `${activeSpot.label}・${activeSpot.name}（${activeSpot.filled}/${activeSpot.max}）`;
+      spotTrayHint.textContent = activeSpot.shortHint;
+      btnCloseSpotTray.innerHTML =
+        snap.status === 'ready'
+          ? '▶ 編成完了・開戦 <kbd>Space</kbd>'
+          : '▶ 編成完了・再開 <kbd>Space</kbd>';
+      spotSlotList.innerHTML = '';
+      activeSpot.slots.forEach((slot, sIdx) => {
+        const card = document.createElement('div');
+        card.className = `spot-slot-card ${slot ? 'filled' : ''}`;
+        if (slot) {
+          const hpLabel = slot.swarmMax
+            ? `残${slot.swarmAlive}/${slot.swarmMax}羽`
+            : `HP ${slot.hp}/${slot.maxHp}`;
+          card.innerHTML = `
+            <div class="slot-info">
+              <span class="slot-ico">${slot.icon}</span>
+              <div class="slot-meta">
+                <span class="slot-name">${slot.name}</span>
+                <span class="slot-hp">${hpLabel}</span>
+              </div>
+            </div>
+            <button type="button" class="slot-remove-btn" title="${slot.isFullRefund ? '編成中につき100%返還' : '解除して50%返還'}">✕ +${slot.refund}</button>
+          `;
+          card.querySelector('.slot-remove-btn').addEventListener('click', () => {
+            game.removeFromSpot(activeSpot.id, sIdx);
+          });
+        } else {
+          card.innerHTML = `<span class="slot-empty-txt">枠${sIdx + 1}：手印 / 1〜8で召喚</span>`;
+        }
+        spotSlotList.appendChild(card);
+      });
+    }
+
+    // 魔虚羅降臨中のみ自由移動ヒントバーを表示
+    if (snap.mahoragaRemaining > 0) {
+      zonePill.classList.remove('hidden');
       zonePill.classList.add('selected');
-      zonePill.classList.remove('water', 'highground');
+      zonePill.textContent = '☸️ 魔虚羅 降臨中 — マップの好きな場所をクリックで自由移動！';
     } else {
-      zonePill.textContent = `📍 集結点: ${snap.rallyLabel}`;
-      zonePill.classList.remove('selected');
-      zonePill.classList.toggle('water', Boolean(snap.rallyInWater));
-      zonePill.classList.toggle('highground', Boolean(snap.rallyHighGround));
+      zonePill.classList.add('hidden');
     }
 
     if (snap.mahoragaRemaining > 0) {
@@ -203,12 +283,13 @@ const game = new ShadowWatchGame({
       mahoBanner.classList.add('hidden');
     }
 
-    // 段階解放 + 式神上限(8体) + 呪力（魔虚羅は別枠・ライフ2以上）で召喚可否とロック状態を更新
+    // 段階解放 + 選択中スポット満員チェック(3/3) + 呪力（魔虚羅は別枠・ライフ2以上）
     const unlockedSet = new Set(snap.unlockedIds || ['dog']);
+    const activeSpotFull = activeSpot ? activeSpot.filled >= activeSpot.max : snap.activeUnits >= (snap.maxUnits || 9);
     for (const u of SHIKIGAMI_LIST) {
       const entry = dockBtns[u.id];
       const unlocked = unlockedSet.has(u.id);
-      const capBlocked = !u.lifeCost && Boolean(snap.maxUnits && snap.activeUnits >= snap.maxUnits);
+      const capBlocked = !u.lifeCost && activeSpotFull;
       const affordable = u.lifeCost
         ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
         : !capBlocked && snap.energy >= u.cost;
@@ -217,8 +298,10 @@ const game = new ShadowWatchGame({
       entry.costEl.textContent = unlocked ? (u.lifeCost ? '♥-1' : String(u.cost)) : '🔒';
       entry.btn.title = unlocked
         ? capBlocked
-          ? `⚠️ 式神上限（${snap.activeUnits}/${snap.maxUnits}）— 選択して Backspace で帰還させると枠を空けられます`
-          : `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`
+          ? `⚠️ この陣は満員（3/3）— 枠の ✕ で入れ替えるか別スポットを選択`
+          : u.lifeCost
+            ? `[${u.key}] ${u.name}（ライフ-1）— クリック後、マップで降臨地点を選択＆10秒間自由移動！`
+            : `[${u.key}] ${u.name}（呪力${u.cost}）— ${u.role}`
         : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放（図鑑から全解放も可）`;
     }
 
@@ -245,6 +328,11 @@ const game = new ShadowWatchGame({
 btnPlayPause.addEventListener('click', () => game.togglePause());
 btnStartWave.addEventListener('click', () => game.startBattle());
 btnNextWave.addEventListener('click', () => game.callNextWaveEarly());
+btnCloseSpotTray.addEventListener('click', () => {
+  game.closeSpotFormation();
+  if (game.status === 'ready') game.startBattle();
+});
+btnCancelMahoTarget.addEventListener('click', () => game.cancelMahoragaDrop());
 
 btnAuto.addEventListener('click', () => {
   game.autoPlay = !game.autoPlay;
@@ -345,7 +433,7 @@ tabShikigami.addEventListener('click', () => {
   tabEnemies.classList.remove('active');
   guideGrid.classList.remove('hidden');
   enemyGrid.classList.add('hidden');
-  guideSub.textContent = '本殿から召喚（最大8体・呪力上限180）→ クリック/ドラッグ枠で選択 → 移動指示（Backspaceで影へ帰還 / Q全選択 / Tab切替 / WASD視点移動）';
+  guideSub.textContent = '3つの陣（各3体まで）をクリックして時間停止中にゆっくり組み合わせ編成（カメラ手印／1〜8召喚） · 魔虚羅(9)のみ降臨地点選択＆自由移動';
 });
 tabEnemies.addEventListener('click', () => {
   tabEnemies.classList.add('active');
@@ -481,21 +569,17 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (game.mahoragaTargeting) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    game.updateMahoragaDropPreview(nx, ny);
+  }
   if (!ptrMode) return;
   const dist = Math.hypot(e.clientX - ptrStartX, e.clientY - ptrStartY);
   if (dist > 7) ptrDragged = true;
 
-  if (ptrMode === 'left' && ptrDragged) {
-    const minX = Math.min(ptrStartX, e.clientX);
-    const minY = Math.min(ptrStartY, e.clientY);
-    const w = Math.abs(e.clientX - ptrStartX);
-    const h = Math.abs(e.clientY - ptrStartY);
-    selectBox.classList.remove('hidden');
-    selectBox.style.left = `${minX}px`;
-    selectBox.style.top = `${minY}px`;
-    selectBox.style.width = `${w}px`;
-    selectBox.style.height = `${h}px`;
-  } else if (ptrMode === 'pan' && ptrDragged) {
+  if (ptrMode === 'pan' && ptrDragged) {
     const dx = e.clientX - ptrLastX;
     const dy = e.clientY - ptrLastY;
     panCameraByScreenDelta(dx, dy);
@@ -514,19 +598,9 @@ window.addEventListener('pointerup', (e) => {
   const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-  if (mode === 'left') {
-    if (ptrDragged) {
-      game.selectUnitsInScreenRect(ptrStartX, ptrStartY, e.clientX, e.clientY, rect, ptrShift);
-    } else {
-      const picked = game.pickUnitByScreen(e.clientX, e.clientY, rect);
-      if (picked) {
-        game.selectUnit(picked, ptrShift);
-      } else {
-        game.handleGroundClick(nx, ny, false);
-      }
-    }
+  if (mode === 'left' && !ptrDragged) {
+    game.handleGroundClick(nx, ny, false);
   } else if (mode === 'pan' && !ptrDragged && e.button === 2) {
-    // 短い右クリックはRTS移動命令
     game.handleGroundClick(nx, ny, true);
   }
 });
@@ -559,7 +633,11 @@ window.addEventListener('keydown', (e) => {
   keysHeld.add(lower);
 
   if (e.key === 'Escape') {
-    if (!gestureGuideModal.classList.contains('hidden')) {
+    if (game.mahoragaTargeting) {
+      game.cancelMahoragaDrop();
+    } else if (game.activeSpotId) {
+      game.closeSpotFormation();
+    } else if (!gestureGuideModal.classList.contains('hidden')) {
       setGuideOpen(false);
     } else if (!renderPanel.classList.contains('hidden')) {
       setShaderDrawerOpen(false);
@@ -571,6 +649,15 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
     game.togglePause();
+    return;
+  }
+  if (lower === 'z' || lower === 'x' || lower === 'c') {
+    const idx = lower === 'z' ? 0 : lower === 'x' ? 1 : 2;
+    const sp = game.spots[idx];
+    if (sp) {
+      if (game.activeSpotId === sp.id) game.closeSpotFormation();
+      else game.openSpotFormation(sp.id);
+    }
     return;
   }
   if (e.key === 'Tab') {
@@ -661,7 +748,8 @@ function loop() {
       gestureStatus.textContent = `認識：${spec?.icon ?? ''} ${spec?.name ?? res.sign} ${pct}%`;
     } else {
       const hTxt = res.handCount >= 2 ? '両手検出中' : res.handCount === 1 ? '片手検出' : '手未検出';
-      gestureStatus.textContent = `${hTxt} — 手印で召喚`;
+      const freezeNote = game.activeSpotId ? '⏸ 時間停止中' : '手印で召喚';
+      gestureStatus.textContent = `${hTxt} — ${freezeNote}`;
     }
     if (res.scores && !gestureGuideModal.classList.contains('hidden')) {
       for (const [id, m] of Object.entries(guideMeterMap)) {

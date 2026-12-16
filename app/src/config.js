@@ -6,10 +6,72 @@
 // - Relaxed multi-wave pacing per stage with generous summoning breaks + "Call Next Wave Early" Cursed Energy bonus.
 
 export const MAX_ENERGY = 180;
-export const START_ENERGY = 65;
-export const ENERGY_REGEN = 1.25; // 戦闘中のみ緩やかに回復（Wave間休憩中は停止。敵撃破＋早期Waveボーナスがメイン収入）
+export const START_ENERGY = 75;
+export const ENERGY_REGEN = 1.2; // 戦闘中のみ緩やかに回復（スポット編成中・Wave間休憩中は停止）
 export const START_LIVES = 3;
-export const MAX_SHIKIGAMI = 8; // 展開できる通常式神の上限（魔虚羅は別枠・枠が埋まったら上位式神へ入れ替え）
+export const MAX_PER_SPOT = 3;   // 1スポットあたり最大3体の式神で組み合わせを編成！
+export const MAX_SHIKIGAMI = 9;  // 全3スポット × 3枠 = 最大9体（魔虚羅は別枠・自由移動）
+
+// マップ上の3つの式神召喚スポット（陣）
+export const FORMATION_SPOTS = [
+  {
+    id: 'spot_1',
+    index: 0,
+    key: 'z',
+    label: '壱',
+    name: '水辺の関',
+    shortHint: '遣水・木橋前（水辺◎・先鋒迎撃）',
+    x: -4.6,
+    z: 10.2,
+    radius: 2.35,
+    leash: 8.2,
+    isWaterSpot: true,
+    isHighGroundSpot: false,
+    slotOffsets: [
+      { x: -1.1, z: -0.45 },
+      { x: 1.1, z: -0.45 },
+      { x: 0.0, z: 1.1 },
+    ],
+  },
+  {
+    id: 'spot_2',
+    index: 1,
+    key: 'x',
+    label: '弐',
+    name: '苔むす高台',
+    shortHint: '中央段丘（高台ボーナス：射程+35%・撃退+25%）',
+    x: 4.0,
+    z: 5.0,
+    radius: 2.45,
+    leash: 9.2,
+    isWaterSpot: false,
+    isHighGroundSpot: true,
+    slotOffsets: [
+      { x: -1.1, z: -0.55 },
+      { x: 1.1, z: -0.55 },
+      { x: 0.0, z: 1.1 },
+    ],
+  },
+  {
+    id: 'spot_3',
+    index: 2,
+    key: 'c',
+    label: '参',
+    name: '関所鳥居',
+    shortHint: '本殿前・最終防衛陣（決戦・直線突進◎）',
+    x: 6.4,
+    z: -1.4,
+    radius: 2.35,
+    leash: 8.4,
+    isWaterSpot: false,
+    isHighGroundSpot: false,
+    slotOffsets: [
+      { x: -1.1, z: -0.55 },
+      { x: 1.1, z: -0.55 },
+      { x: 0.0, z: 1.1 },
+    ],
+  },
+];
 
 export const INTER_WAVE_DURATION = 11.0;  // Wave間の召喚・配置インターバル（秒）
 export const INTER_STAGE_DURATION = 12.0; // 段階クリア後の新式神お試しインターバル（秒）
