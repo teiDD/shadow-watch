@@ -120,7 +120,7 @@
     </div>
   </section>
 
-  <!-- Bottom-Center: On-Demand Spot Formation Tray (with embedded Shikigami Dock) + Compact Spot Bar -->
+  <!-- Bottom-Center: Pure On-Demand Spot Formation Tray (Zero bottom bar clutter when idle!) -->
   <footer class="dock-wrap">
     <div id="zonePill" class="zone-pill hidden"></div>
 
@@ -137,14 +137,11 @@
       <div id="shikigamiDock" class="shikigami-dock spot-embedded-dock" role="toolbar" aria-label="式神召喚"></div>
     </div>
 
-    <div class="bottom-strip">
-      <div id="spotBar" class="spot-bar" role="group" aria-label="式神配置スポット"></div>
-      <button id="btnMahoragaQuick" class="maho-quick-btn locked" type="button" title="魔虚羅（ライフ-1）降臨地点を選択して召喚">
-        <span class="spot-key">9</span>
-        <span>☸️ 魔虚羅</span>
-        <span id="mahoQuickBadge" class="spot-count">🔒</span>
-      </button>
-    </div>
+    <button id="btnMahoragaQuick" class="maho-quick-btn hidden" type="button" title="魔虚羅（ライフ-1）降臨地点を選択して召喚">
+      <span class="spot-key">9</span>
+      <span>☸️ 魔虚羅</span>
+      <span id="mahoQuickBadge" class="spot-count">♥-1</span>
+    </button>
   </footer>
 
   <!-- Separate Codex Modal: Shikigami Roles / Hand Signs / Enemy Archetypes (📖 or H) -->

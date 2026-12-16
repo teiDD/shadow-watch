@@ -126,7 +126,6 @@ const spotTrayName = document.getElementById('spotTrayName');
 const spotTrayHint = document.getElementById('spotTrayHint');
 const btnCloseSpotTray = document.getElementById('btnCloseSpotTray');
 const spotSlotList = document.getElementById('spotSlotList');
-const spotBar = document.getElementById('spotBar');
 const zonePill = document.getElementById('zonePill');
 const endModal = document.getElementById('endModal');
 const endTitle = document.getElementById('endTitle');
@@ -205,38 +204,8 @@ const game = new ShadowWatchGame({
     btnAuto.classList.toggle('active', snap.autoPlay);
     if (autoLabel) autoLabel.textContent = `オート指揮：${snap.autoPlay ? 'ON' : 'OFF'}`;
 
-    // 5つの召喚拠点バーを描画（3小社＋水たまり[蝦蟇専用]＋大鳥居上[鵺専用]）
+    // スポット編成トレイ（神社・水たまり・大鳥居をクリックしたときだけ表示！）
     const spots = snap.spots || [];
-    if (spotBar.children.length !== spots.length) {
-      spotBar.innerHTML = '';
-      for (const sp of spots) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `spot-pill kind-${sp.kind || 'shrine'}`;
-        b.dataset.spotId = sp.id;
-        const badgePrefix = sp.kind === 'puddle' ? '🐸' : sp.kind === 'torii' ? '🦉' : sp.label;
-        b.innerHTML = `<span class="spot-key">${sp.key.toUpperCase()}</span><span class="spot-lbl">${badgePrefix} ${sp.name}</span><span class="spot-count">0/${sp.max}</span>`;
-        b.addEventListener('click', () => {
-          if (game.activeSpotId === sp.id) {
-            game.closeSpotFormation();
-          } else {
-            game.openSpotFormation(sp.id);
-          }
-        });
-        spotBar.appendChild(b);
-      }
-    }
-    spots.forEach((sp, idx) => {
-      const b = spotBar.children[idx];
-      if (!b) return;
-      b.classList.toggle('active', snap.activeSpotId === sp.id);
-      b.classList.toggle('full', sp.filled >= sp.max);
-      b.title = `[${sp.key.toUpperCase()}] ${sp.label}・${sp.name} — ${sp.shortHint}`;
-      const cnt = b.querySelector('.spot-count');
-      if (cnt) cnt.textContent = `${sp.filled}/${sp.max}`;
-    });
-
-    // スポット編成トレイ（選択中拠点の3枠 or 専用1枠を表示・時間停止中！）
     const activeSpot = spots.find((s) => s.id === snap.activeSpotId) || null;
     spotFormationTray.classList.toggle('hidden', !activeSpot);
     if (activeSpot) {
@@ -337,14 +306,14 @@ const game = new ShadowWatchGame({
         : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放`;
     }
 
-    // 魔虚羅クイックボタン（スポット不要・いつでも降臨地点選択可）
+    // 魔虚羅クイックボタン（解放後のみ控えめに表示、未解放時は完全非表示で画面を広く保つ）
     if (btnMahoragaQuick) {
       const mahoUnlocked = unlockedSet.has('mahoraga');
       const mahoReady = mahoUnlocked && snap.lives >= 2 && snap.mahoragaRemaining <= 0;
-      btnMahoragaQuick.classList.toggle('locked', !mahoUnlocked);
+      btnMahoragaQuick.classList.toggle('hidden', !mahoUnlocked);
       btnMahoragaQuick.classList.toggle('disabled', !mahoReady);
       if (mahoQuickBadge) {
-        mahoQuickBadge.textContent = !mahoUnlocked ? '🔒' : snap.mahoragaRemaining > 0 ? `${snap.mahoragaRemaining.toFixed(0)}s` : '♥-1';
+        mahoQuickBadge.textContent = snap.mahoragaRemaining > 0 ? `${snap.mahoragaRemaining.toFixed(0)}s` : '♥-1';
       }
     }
 
@@ -644,11 +613,15 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
   if (game.mahoragaTargeting) {
-    const rect = canvas.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     game.updateMahoragaDropPreview(nx, ny);
+  } else if (!ptrMode && e.target === canvas) {
+    const hov = game.pickSpotByScreen(e.clientX, e.clientY, rect);
+    game.setHoveredSpot(hov ? hov.id : null);
+    canvas.style.cursor = hov ? 'pointer' : '';
   }
   if (!ptrMode) return;
   const dist = Math.hypot(e.clientX - ptrStartX, e.clientY - ptrStartY);

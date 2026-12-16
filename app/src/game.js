@@ -133,6 +133,7 @@ export class ShadowWatchGame {
       slots: Array(sp.max || MAX_PER_SPOT).fill(null),
     }));
     this.activeSpotId = null;
+    this.hoveredSpotId = null;
     this.mahoragaTargeting = false;
     this.mahoragaHoverPos = null;
     this.diorama.setMahoragaDropReticle(false);
@@ -163,7 +164,14 @@ export class ShadowWatchGame {
     for (const sp of this.spots) {
       map[sp.id] = sp.slots.map((u) => (u && !u.dead ? u.id : null));
     }
-    this.diorama.setSpotStates(this.activeSpotId, map);
+    this.diorama.setSpotStates(this.activeSpotId, map, this.hoveredSpotId);
+  }
+
+  setHoveredSpot(spotId) {
+    const next = spotId || null;
+    if (this.hoveredSpotId === next) return;
+    this.hoveredSpotId = next;
+    this._syncSpotVisuals();
   }
 
   _releaseUnitSpotSlot(unit) {
@@ -368,18 +376,33 @@ export class ShadowWatchGame {
   pickSpotByScreen(clientX, clientY, rect) {
     this.camera.updateMatrixWorld();
     let best = null;
-    let bestDist = 42;
+    let bestDist = 48;
     const v = new THREE.Vector3();
-    for (const sp of this.spots) {
-      const gy = this.diorama.getGroundY(sp.x, sp.z);
-      const y = sp.isToriiPerch ? gy + (sp.perchHeight || 4.58) : gy + 0.35;
-      v.set(sp.x, y, sp.z).project(this.camera);
+    const checkAnchor = (sp, x, y, z) => {
+      v.set(x, y, z).project(this.camera);
       const sx = rect.left + (v.x * 0.5 + 0.5) * rect.width;
       const sy = rect.top + (-v.y * 0.5 + 0.5) * rect.height;
       const d = Math.hypot(clientX - sx, clientY - sy);
       if (d < bestDist) {
         bestDist = d;
         best = sp;
+      }
+    };
+    for (const sp of this.spots) {
+      const gy = this.diorama.getGroundY(sp.x, sp.z);
+      if (sp.id === 'spot_1') {
+        const bx = -6.85, bz = 8.45;
+        checkAnchor(sp, bx, this.diorama.getGroundY(bx, bz) + 1.1, bz);
+        checkAnchor(sp, sp.x, gy + 0.4, sp.z);
+      } else if (sp.id === 'spot_3') {
+        const bx = 11.75, bz = 0.55;
+        checkAnchor(sp, bx, this.diorama.getGroundY(bx, bz) + 1.2, bz);
+        checkAnchor(sp, sp.x, gy + 0.4, sp.z);
+      } else if (sp.isToriiPerch) {
+        checkAnchor(sp, sp.x, gy + (sp.perchHeight || 4.58) - 0.6, sp.z);
+        checkAnchor(sp, sp.x, gy + 2.2, sp.z);
+      } else {
+        checkAnchor(sp, sp.x, gy + 0.45, sp.z);
       }
     }
     return best;
@@ -394,6 +417,7 @@ export class ShadowWatchGame {
   startBattle() {
     if (this.status !== 'ready') return false;
     this.activeSpotId = null;
+    this.hoveredSpotId = null;
     this.mahoragaTargeting = false;
     this.diorama.setMahoragaDropReticle(false);
     for (const u of this.units) u.summonedThisPause = false;

@@ -1615,103 +1615,94 @@ export function createShrineDiorama() {
 
   const shrineY = getGroundY(SHRINE_SPAWN_XZ.x, SHRINE_SPAWN_XZ.z);
 
-  // --- 5つの召喚スポット（3小社の結界陣 ＋ 水たまり蝦蟇専用 ＋ 大鳥居上・鵺専用） ---
+  // --- 5つの選択可能ランドマークの控えめなエッジハイライト（平常時は完全非表示・ホバー/クリック時のみ建物の輪郭エッジが淡く光る！） ---
   const spotVisuals = [];
+  const addEdgeBox = (parent, mat, x, y, z, ry, sx, sy, sz) => {
+    const eGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(sx, sy, sz));
+    const line = new THREE.LineSegments(eGeo, mat);
+    line.position.set(x, y, z);
+    line.rotation.y = ry;
+    parent.add(line);
+  };
+  const addEdgeCyl = (parent, mat, x, y, z, ry, r, h, seg = 8) => {
+    const eGeo = new THREE.EdgesGeometry(new THREE.CylinderGeometry(r, r, h, seg));
+    const line = new THREE.LineSegments(eGeo, mat);
+    line.position.set(x, y, z);
+    line.rotation.y = ry;
+    parent.add(line);
+  };
+
   for (const sp of FORMATION_SPOTS) {
     const sg = new THREE.Group();
-    const baseY = getGroundY(sp.x, sp.z);
-    const sy = sp.isToriiPerch ? baseY + (sp.perchHeight || 4.58) : baseY + 0.09;
-    sg.position.set(sp.x, sy, sp.z);
-
-    const idleColor = sp.isToriiPerch
-      ? 0xc87dff
-      : sp.kind === 'puddle'
-        ? 0x3ef0d4
-        : sp.isHighGroundSpot
-          ? 0x9b7aff
-          : sp.isWaterSpot
-            ? 0x52d6ff
-            : 0xff9e6b;
-    const idleFill = sp.isToriiPerch
-      ? 0x6f2ec4
-      : sp.kind === 'puddle'
-        ? 0x168f84
-        : sp.isHighGroundSpot
-          ? 0x5d3ec4
-          : sp.isWaterSpot
-            ? 0x1b7c9c
-            : 0x8f4328;
-
-    const rOut = sp.max === 1 ? 1.38 : 2.16;
-    const rIn = sp.max === 1 ? 1.12 : 1.84;
-
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: idleColor,
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: sp.kind === 'puddle' ? 0x7fffe8 : sp.isToriiPerch ? 0xe5b8ff : 0xffdf82,
       transparent: true,
-      opacity: sp.isToriiPerch ? 0.85 : 0.72,
-      side: THREE.DoubleSide,
+      opacity: 0.0,
       depthWrite: false,
     });
-    const outerRing = new THREE.Mesh(new THREE.RingGeometry(rIn, rOut, 32), outerMat);
-    outerRing.rotation.x = -Math.PI / 2;
-    sg.add(outerRing);
 
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: sp.isToriiPerch ? 0xffe4a8 : 0xe6d6ff,
-      transparent: true,
-      opacity: sp.isToriiPerch ? 0.65 : 0.42,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const innerRing = new THREE.Mesh(new THREE.RingGeometry(rIn * 0.56, rIn * 0.64, 24), innerMat);
-    innerRing.rotation.x = -Math.PI / 2;
-    innerRing.position.y = 0.01;
-    sg.add(innerRing);
-
-    const fillMat = new THREE.MeshBasicMaterial({
-      color: idleFill,
-      transparent: true,
-      opacity: sp.isToriiPerch ? 0.22 : 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const fillDisk = new THREE.Mesh(new THREE.CircleGeometry(rIn, 28), fillMat);
-    fillDisk.rotation.x = -Math.PI / 2;
-    fillDisk.position.y = -0.01;
-    sg.add(fillDisk);
-
-    // スロット位置インジケータ（3枠または専用1枠）
-    const slotPips = [];
-    for (const off of sp.slotOffsets) {
-      const pipMat = new THREE.MeshBasicMaterial({
-        color: 0x7b88a8,
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const pip = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.38, 16), pipMat);
-      pip.rotation.x = -Math.PI / 2;
-      const py = sp.isToriiPerch ? 0.03 : getGroundY(sp.x + off.x, sp.z + off.z) - sy + 0.1;
-      pip.position.set(off.x, py, off.z);
-      sg.add(pip);
-      slotPips.push({ mesh: pip, mat: pipMat });
+    if (sp.id === 'spot_1') {
+      const sx = -6.6 - 0.25, sz = 9.8 - 1.35;
+      const sby = getGroundY(sx, sz);
+      addEdgeBox(sg, edgeMat, sx, sby + 0.22, sz, 0.22, 2.09, 0.52, 1.69);
+      addEdgeBox(sg, edgeMat, sx, sby + 1.02, sz, 0.22, 1.36, 1.0, 1.09);
+      addEdgeBox(sg, edgeMat, sx, sby + 1.62, sz, 0.22, 2.09, 0.24, 1.69);
+      addEdgeBox(sg, edgeMat, sx, sby + 1.92, sz, 0.22, 1.52, 0.44, 1.16);
+    } else if (sp.id === 'spot_2') {
+      const by = getGroundY(3.8, 5.2);
+      addEdgeCyl(sg, edgeMat, 3.8, by - 0.16, 5.2, Math.PI / 8, 2.58, 0.5, 8);
+      for (const [px, pz] of [[-1.7, -1.35], [1.7, -1.35], [-1.75, 1.45], [1.75, 1.45]]) {
+        const py = getGroundY(3.8 + px, 5.2 + pz);
+        addEdgeCyl(sg, edgeMat, 3.8 + px, py + 0.68, 5.2 + pz, 0, 0.12, 1.4, 6);
+      }
+      const ay = getGroundY(3.8, 5.2 - 1.55);
+      addEdgeBox(sg, edgeMat, 3.8, ay + 0.35, 5.2 - 1.55, 0, 1.19, 0.7, 0.82);
+      addEdgeBox(sg, edgeMat, 3.8, ay + 0.92, 5.2 - 1.55, 0, 1.62, 0.22, 1.19);
+    } else if (sp.id === 'spot_3') {
+      const sx = 10.4 + 1.35, sz = 1.4 - 0.85;
+      const sby = getGroundY(sx, sz);
+      const ry = -Math.PI / 4;
+      addEdgeBox(sg, edgeMat, sx, sby + 0.28, sz, ry, 2.29, 0.6, 1.89);
+      addEdgeBox(sg, edgeMat, sx, sby + 1.18, sz, ry, 1.49, 1.07, 1.19);
+      addEdgeBox(sg, edgeMat, sx, sby + 1.82, sz, ry, 2.42, 0.26, 1.96);
+      addEdgeBox(sg, edgeMat, sx, sby + 2.18, sz, ry, 1.69, 0.46, 1.32);
+    } else if (sp.id === 'spot_puddle') {
+      const px = 8.6, pz = 8.2;
+      const py = getGroundY(px, pz);
+      // 水たまりの水際をなぞる細い繊細エッジ＋蓮の葉エッジ
+      const rimPts = [];
+      for (let i = 0; i <= 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        const rx = px + Math.cos(a) * 1.92;
+        const rz = pz + Math.sin(a) * 1.56;
+        rimPts.push(new THREE.Vector3(rx, getGroundY(rx, rz) + 0.08, rz));
+      }
+      sg.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rimPts), edgeMat));
+      for (const [lx, lz, r] of [[-0.68, -0.45, 0.48], [0.72, -0.32, 0.44], [0.15, 0.68, 0.4]]) {
+        addEdgeCyl(sg, edgeMat, px + lx, py + 0.07, pz + lz, 0, r, 0.06, 12);
+      }
+    } else if (sp.id === 'spot_torii') {
+      const tx = 4.8, tz = -2.2, sc = 1.12, ry = 0.15;
+      const by = getGroundY(tx, tz);
+      const cos = Math.cos(ry), sin = Math.sin(ry);
+      const pt = (lx, lz) => [tx + lx * cos - lz * sin, tz + lx * sin + lz * cos];
+      const [p1x, p1z] = pt(0, -1.75 * sc);
+      const [p2x, p2z] = pt(0, 1.75 * sc);
+      addEdgeCyl(sg, edgeMat, p1x, by + 2.05 * sc, p1z, 0, 0.18 * sc, 3.68 * sc, 8);
+      addEdgeCyl(sg, edgeMat, p2x, by + 2.05 * sc, p2z, 0, 0.18 * sc, 3.68 * sc, 8);
+      addEdgeBox(sg, edgeMat, tx, by + 3.25 * sc, tz, ry, 0.24 * sc, 0.24 * sc, 4.38 * sc);
+      addEdgeBox(sg, edgeMat, tx, by + 3.84 * sc, tz, ry, 0.38 * sc, 0.29 * sc, 5.15 * sc);
     }
 
+    sg.visible = false;
     group.add(sg);
     spotVisuals.push({
       id: sp.id,
       spec: sp,
-      idleColor,
-      idleFill,
       group: sg,
-      outerRing,
-      outerMat,
-      innerRing,
-      innerMat,
-      fillMat,
-      slotPips,
+      edgeMat,
       isActive: false,
+      isHovered: false,
       filledCount: 0,
     });
   }
@@ -1738,20 +1729,15 @@ export function createShrineDiorama() {
   mahoragaDropRing.add(dropOuter, dropInner, dropDisc);
   group.add(mahoragaDropRing);
 
-  // --- 式神の神社周辺・移動可能エリアリング（選択した式神の所属神社を中心に半径rを表示） ---
+  // --- 式神の神社周辺・移動可能エリアリング（式神選択中のみ極細で表示） ---
   const shrineBoundsRing = new THREE.Group();
   shrineBoundsRing.visible = false;
   const boundsOuter = new THREE.Mesh(
-    new THREE.RingGeometry(0.95, 1.0, 56),
-    new THREE.MeshBasicMaterial({ color: 0x6ef2ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.RingGeometry(0.985, 1.0, 64),
+    new THREE.MeshBasicMaterial({ color: 0x7ceeff, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false })
   );
   boundsOuter.rotation.x = -Math.PI / 2;
-  const boundsFill = new THREE.Mesh(
-    new THREE.CircleGeometry(0.95, 48),
-    new THREE.MeshBasicMaterial({ color: 0x45c8ff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
-  );
-  boundsFill.rotation.x = -Math.PI / 2;
-  shrineBoundsRing.add(boundsOuter, boundsFill);
+  shrineBoundsRing.add(boundsOuter);
   group.add(shrineBoundsRing);
 
   // 旧rallyRingは不要になったため非表示化（互換APIは残す）
@@ -1781,34 +1767,20 @@ export function createShrineDiorama() {
       const y = getGroundY(vec3.x, vec3.z) + 0.06;
       rallyRing.position.set(vec3.x, y, vec3.z);
     },
-    setSpotStates(activeSpotId, spotSlotsMap = {}) {
+    setSpotStates(activeSpotId, spotSlotsMap = {}, hoveredSpotId = null) {
       for (const sv of spotVisuals) {
         sv.isActive = sv.id === activeSpotId;
-        const slots = spotSlotsMap[sv.id] || [null, null, null];
-        let filled = 0;
-        for (let i = 0; i < sv.slotPips.length; i++) {
-          const occ = Boolean(slots[i]);
-          if (occ) filled++;
-          sv.slotPips[i].mat.color.setHex(occ ? 0x56f0a5 : sv.isActive ? 0xffd670 : 0x7b88a8);
-          sv.slotPips[i].mat.opacity = occ ? 0.92 : sv.isActive ? 0.72 : 0.42;
-        }
-        sv.filledCount = filled;
-        const maxSlots = sv.spec.max || 3;
+        sv.isHovered = sv.id === hoveredSpotId;
+        const slots = spotSlotsMap[sv.id] || [];
+        sv.filledCount = slots.filter(Boolean).length;
+        const show = sv.isActive || sv.isHovered;
+        sv.group.visible = show;
         if (sv.isActive) {
-          sv.outerMat.color.setHex(0xffd466);
-          sv.outerMat.opacity = 0.96;
-          sv.fillMat.color.setHex(0xffb84d);
-          sv.fillMat.opacity = 0.28;
-        } else if (filled >= maxSlots) {
-          sv.outerMat.color.setHex(0x56f0a5);
-          sv.outerMat.opacity = 0.8;
-          sv.fillMat.color.setHex(0x28996a);
-          sv.fillMat.opacity = 0.2;
+          sv.edgeMat.opacity = 0.85;
+        } else if (sv.isHovered) {
+          sv.edgeMat.opacity = 0.38;
         } else {
-          sv.outerMat.color.setHex(sv.idleColor);
-          sv.outerMat.opacity = sv.spec.isToriiPerch ? 0.84 : 0.68;
-          sv.fillMat.color.setHex(sv.idleFill);
-          sv.fillMat.opacity = sv.spec.isToriiPerch ? 0.2 : 0.14;
+          sv.edgeMat.opacity = 0.0;
         }
       }
     },
@@ -1826,13 +1798,17 @@ export function createShrineDiorama() {
       }
     },
     setSelectedPad(id) {
-      for (const sv of spotVisuals) sv.isActive = sv.id === id;
+      for (const sv of spotVisuals) {
+        sv.isActive = sv.id === id;
+        sv.group.visible = sv.isActive || sv.isHovered;
+        sv.edgeMat.opacity = sv.isActive ? 0.85 : sv.isHovered ? 0.38 : 0.0;
+      }
     },
     update(dt, elapsed) {
       for (const sv of spotVisuals) {
-        sv.innerRing.rotation.z = elapsed * (sv.isActive ? 0.95 : 0.25);
-        const pulse = sv.isActive ? 1.0 + Math.sin(elapsed * 5.2) * 0.045 : 1.0;
-        sv.outerRing.scale.set(pulse, pulse, 1);
+        if (sv.isActive) {
+          sv.edgeMat.opacity = 0.72 + Math.sin(elapsed * 4.2) * 0.16;
+        }
       }
       if (mahoragaDropRing.visible) {
         dropOuter.rotation.z = elapsed * 1.4;

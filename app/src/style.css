@@ -1092,8 +1092,10 @@ html, body {
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
+  pointer-events: auto;
   backdrop-filter: blur(10px);
 }
+.maho-quick-btn.hidden { display: none; }
 .maho-quick-btn:hover:not(.disabled) {
   transform: translateY(-1px);
   box-shadow: 0 0 16px rgba(255, 196, 86, 0.42);
