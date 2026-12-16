@@ -164,9 +164,25 @@ export class ShadowWatchGame {
   getEarlyWaveBonus() {
     if (!this.waitingForNextWave || this.status !== 'playing') return 0;
     const ratio = Math.max(0, Math.min(1, this.interWaveTimer / Math.max(1, this.interWaveMax)));
-    const base = this.waitingKind === 'stage' ? 12 : 10;
-    const span = this.waitingKind === 'stage' ? 23 : 20;
+    const base = this.waitingKind === 'stage' ? 6 : 5;
+    const span = this.waitingKind === 'stage' ? 12 : 10;
     return Math.round(base + ratio * span);
+  }
+
+  _recallUnitsForNextStage() {
+    let recalled = 0;
+    for (const u of this.units) {
+      if (!u.dead) {
+        recalled += 1;
+        this.vfx.spawnShadowSummon(u.mesh.position, false);
+      }
+      if (u.orbitRing) this.vfx.removeOrbitRing(u.orbitRing);
+      this.scene.remove(u.mesh);
+    }
+    this.units = [];
+    this.selectedIds.clear();
+    this.mahoragaUnit = null;
+    return recalled;
   }
 
   callNextWaveEarly() {
@@ -953,7 +969,10 @@ export class ShadowWatchGame {
 
     if (this.status !== 'playing' || this.paused) return;
 
-    this.energy = Math.min(MAX_ENERGY, this.energy + ENERGY_REGEN * dt);
+    // 戦闘中のみ緩やかに呪力回復（Wave間の準備タイム中は自然回復を止めて呪力インフレを防止）
+    if (!this.waitingForNextWave) {
+      this.energy = Math.min(MAX_ENERGY, this.energy + ENERGY_REGEN * dt);
+    }
     this._updateAutoCommander(dt);
 
     // 敵スポーン管理 ＋ Wave間インターバル（式神召喚準備タイム＆早期呼び出しボーナス）
@@ -995,14 +1014,19 @@ export class ShadowWatchGame {
         }
 
         if (this.stageIndex + 1 < STAGES.length) {
-          // 次段階への準備タイム（呪力+35＆ライフ1回復）
-          this.energy = Math.min(MAX_ENERGY, this.energy + 35);
+          // 段階クリア：盤面の式神を影へ帰還させてリセットし、次段階の基準呪力で新鮮な布陣へ！
+          const recalled = this._recallUnitsForNextStage();
+          const nextStage = STAGES[this.stageIndex + 1];
+          const baseNext = nextStage?.startEnergy ?? START_ENERGY;
+          const carryover = Math.min(20, Math.round(this.energy * 0.15 + recalled * 3));
+          this.energy = Math.min(MAX_ENERGY, baseNext + carryover);
           if (this.lives < START_LIVES) this.lives += 1;
           this.waitingForNextWave = true;
           this.waitingKind = 'stage';
           this.interWaveMax = INTER_STAGE_DURATION;
           this.interWaveTimer = INTER_STAGE_DURATION;
           this.cw.setMood('normal');
+          this.onToast(`🌑 第${curStage.id}段階 制圧！式神は影へ還り、第${nextStage.id}段階へ再編成（呪力 ${Math.floor(this.energy)}）`);
         } else {
           this.status = 'victory';
           this.cw.setMood('normal');

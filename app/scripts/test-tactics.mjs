@@ -298,13 +298,15 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 9. Kill-driven Cursed Energy economy (slow passive trickle; defeating enemies is the primary income!)
+// 9. Kill-driven Cursed Energy economy (slow passive trickle during combat; defeating enemies is the primary income!)
 {
   const g = makeGame();
   g.startBattle();
   g.spawnQueue = [];
+  g._spawnEnemy('armored'); // Keep active wave alive so passive regen ticks
+  g.enemies[0].bindTimer = 20; // Hold in place during 10s measurement
   g.energy = 0;
-  for (let i = 0; i < 200; i++) g.update(0.05); // 10 seconds passive regen
+  for (let i = 0; i < 200; i++) g.update(0.05); // 10 seconds active-combat passive regen
   const passive10s = g.energy;
 
   g.energy = 0;
@@ -367,14 +369,16 @@ function check(name, ok, detail = '') {
 
   const unlockedRabbit = g.unlockedIds.has('rabbit');
   const waitingStage = g.waitingForNextWave === true && g.waitingKind === 'stage';
+  const unitsRecalled = g.getActiveNormalCount() === 0 && g.units.length === 0;
+  const stage2BudgetClean = g.energy >= 70 && g.energy <= 95;
   check(
-    '11. Stage 1 starts with Dog-only lock; defeating Giant Shadow Rabbit Boss unlocks Rabbit Escape',
-    onlyDogInit && blockedElephant && blockedRabbit && dogOk && hadBossRabbit && unlockedRabbit && waitingStage,
-    `unlocked=[${[...g.unlockedIds].join(',')}], waitingKind=${g.waitingKind}`
+    '11. Stage 1 Boss unlock + units recalled to shadows on stage clear + clean Stage 2 budget',
+    onlyDogInit && blockedElephant && blockedRabbit && dogOk && hadBossRabbit && unlockedRabbit && waitingStage && unitsRecalled && stage2BudgetClean,
+    `unlocked=[${[...g.unlockedIds].join(',')}], unitsAfterClear=${g.units.length}, stage2Energy=${Math.floor(g.energy)}`
   );
 }
 
-// 12. Inter-wave summoning break & early "Call Next Wave" Cursed Energy bonus
+// 12. Inter-wave summoning break pauses passive regen & early "Call Next Wave" grants small bonus (+5..15)
 {
   const g = makeGame();
   g.startBattle();
@@ -385,13 +389,16 @@ function check(name, ok, detail = '') {
 
   const enteredBreak = g.waitingForNextWave === true && g.waitingKind === 'wave' && g.interWaveTimer > 8;
   g.energy = 50;
+  // Advance 2s during break -> passive regen MUST be paused!
+  for (let i = 0; i < 40; i++) g.update(0.05);
+  const regenPausedDuringBreak = g.energy === 50;
   const energyBefore = g.energy;
   const bonus = g.callNextWaveEarly();
   const advancedToWave2 = g.stageIndex === 0 && g.stageWaveIndex === 1 && !g.waitingForNextWave;
   check(
-    '12. Clearing Wave 1 opens summoning break & calling next wave early grants bonus Cursed Energy',
-    enteredBreak && bonus >= 20 && g.energy >= energyBefore + 20 && advancedToWave2,
-    `enteredBreak=${enteredBreak}, bonus=+${bonus}, energy=${energyBefore}->${g.energy}, wave=${g.stageWaveIndex + 1}`
+    '12. Wave break pauses passive regen & early call grants modest bonus (+5..15) and launches Wave 2',
+    enteredBreak && regenPausedDuringBreak && bonus >= 5 && bonus <= 15 && g.energy === energyBefore + bonus && advancedToWave2,
+    `enteredBreak=${enteredBreak}, regenPaused=${regenPausedDuringBreak}, bonus=+${bonus}, energy=${energyBefore}->${g.energy}`
   );
 }
 

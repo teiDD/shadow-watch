@@ -6,8 +6,8 @@
 // - Relaxed multi-wave pacing per stage with generous summoning breaks + "Call Next Wave Early" Cursed Energy bonus.
 
 export const MAX_ENERGY = 320;
-export const START_ENERGY = 90;
-export const ENERGY_REGEN = 1.8; // 自然回復は控えめ（敵撃破＋早期Waveボーナスがメイン収入）
+export const START_ENERGY = 55;
+export const ENERGY_REGEN = 1.1; // 戦闘中のみ緩やかに回復（Wave間休憩中は停止。敵撃破＋早期Waveボーナスがメイン収入）
 export const START_LIVES = 3;
 export const MAX_SHIKIGAMI = null; // 上限なし（呪力と戦況で自由に編成）
 
@@ -227,7 +227,7 @@ export const ENEMY_TYPES = {
     damage: 15,
     attackRange: 2.05,
     attackCooldown: 1.0,
-    reward: 16,
+    reward: 7,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -245,7 +245,7 @@ export const ENEMY_TYPES = {
     damage: 9,
     attackRange: 1.75,
     attackCooldown: 1.0,
-    reward: 12,
+    reward: 5,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -263,7 +263,7 @@ export const ENEMY_TYPES = {
     damage: 20,
     attackRange: 4.8,
     attackCooldown: 1.45,
-    reward: 24,
+    reward: 11,
     isRanged: true,
     canHitFlying: false,
     canHitHighGround: true,
@@ -282,7 +282,7 @@ export const ENEMY_TYPES = {
     damage: 24,
     attackRange: 5.8,
     attackCooldown: 1.55,
-    reward: 30,
+    reward: 14,
     isRanged: true,
     canHitFlying: true,
     canHitHighGround: true,
@@ -302,7 +302,7 @@ export const ENEMY_TYPES = {
     damage: 34,
     attackRange: 2.45,
     attackCooldown: 1.35,
-    reward: 34,
+    reward: 16,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -323,7 +323,7 @@ export const ENEMY_TYPES = {
     healAmount: 50,
     healRadius: 4.8,
     healCooldown: 3.3,
-    reward: 40,
+    reward: 18,
     isRanged: true,
     canHitFlying: false,
     canHitHighGround: false,
@@ -342,7 +342,7 @@ export const ENEMY_TYPES = {
     damage: 38,
     attackRange: 2.6,
     attackCooldown: 1.55,
-    reward: 54,
+    reward: 26,
     flatArmor: 10,
     canHitFlying: false,
     canHitHighGround: false,
@@ -361,7 +361,7 @@ export const ENEMY_TYPES = {
     damage: 44,
     attackRange: 2.35,
     attackCooldown: 1.35,
-    reward: 56,
+    reward: 28,
     flatArmor: 6,
     canHitFlying: false,
     canHitHighGround: false,
@@ -385,7 +385,7 @@ export const ENEMY_TYPES = {
     attackRange: 2.5,
     attackCooldown: 1.3,
     aoeRadius: 2.5,
-    reward: 65,
+    reward: 22,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -406,7 +406,7 @@ export const ENEMY_TYPES = {
     attackRange: 4.5,
     attackCooldown: 1.55,
     aoeRadius: 2.7,
-    reward: 80,
+    reward: 28,
     canHitFlying: false,
     canHitHighGround: true,
     ignoreUnits: false,
@@ -427,7 +427,7 @@ export const ENEMY_TYPES = {
     attackRange: 5.2,
     attackCooldown: 1.6,
     aoeRadius: 2.9,
-    reward: 95,
+    reward: 34,
     isRanged: true,
     canHitFlying: true,
     canHitHighGround: true,
@@ -449,7 +449,7 @@ export const ENEMY_TYPES = {
     attackRange: 2.9,
     attackCooldown: 1.5,
     aoeRadius: 2.9,
-    reward: 110,
+    reward: 40,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -473,7 +473,7 @@ export const ENEMY_TYPES = {
     healAmount: 70,
     healRadius: 5.2,
     healCooldown: 3.9,
-    reward: 125,
+    reward: 46,
     isRanged: true,
     canHitFlying: false,
     canHitHighGround: false,
@@ -496,7 +496,7 @@ export const ENEMY_TYPES = {
     attackCooldown: 1.65,
     aoeRadius: 3.4,
     flatArmor: 8,
-    reward: 145,
+    reward: 54,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -518,7 +518,7 @@ export const ENEMY_TYPES = {
     attackCooldown: 1.5,
     aoeRadius: 3.1,
     flatArmor: 6,
-    reward: 160,
+    reward: 62,
     canHitFlying: false,
     canHitHighGround: false,
     ignoreUnits: false,
@@ -540,7 +540,7 @@ export const ENEMY_TYPES = {
     attackCooldown: 1.55,
     aoeRadius: 3.6,
     flatArmor: 8,
-    reward: 220,
+    reward: 80,
     canHitFlying: true,
     canHitHighGround: true,
     ignoreUnits: false,
@@ -614,6 +614,7 @@ export const STAGES = [
   {
     id: 1,
     name: '第一段階・脱兎の調伏',
+    startEnergy: 55,
     unlockShikigami: 'rabbit',
     bossType: 'boss_rabbit',
     waves: [
@@ -625,6 +626,7 @@ export const STAGES = [
   {
     id: 2,
     name: '第二段階・蝦蟇の調伏',
+    startEnergy: 70,
     unlockShikigami: 'toad',
     bossType: 'boss_toad',
     waves: [
@@ -636,6 +638,7 @@ export const STAGES = [
   {
     id: 3,
     name: '第三段階・鵺の調伏',
+    startEnergy: 85,
     unlockShikigami: 'nue',
     bossType: 'boss_nue',
     waves: [
@@ -647,6 +650,7 @@ export const STAGES = [
   {
     id: 4,
     name: '第四段階・大蛇の調伏',
+    startEnergy: 100,
     unlockShikigami: 'serpent',
     bossType: 'boss_serpent',
     waves: [
@@ -658,6 +662,7 @@ export const STAGES = [
   {
     id: 5,
     name: '第五段階・円鹿の調伏',
+    startEnergy: 115,
     unlockShikigami: 'deer',
     bossType: 'boss_deer',
     waves: [
@@ -669,6 +674,7 @@ export const STAGES = [
   {
     id: 6,
     name: '第六段階・満象の調伏',
+    startEnergy: 130,
     unlockShikigami: 'elephant',
     bossType: 'boss_elephant',
     waves: [
@@ -680,6 +686,7 @@ export const STAGES = [
   {
     id: 7,
     name: '第七段階・貫牛の調伏',
+    startEnergy: 155,
     unlockShikigami: 'ox',
     bossType: 'boss_ox',
     waves: [
@@ -691,6 +698,7 @@ export const STAGES = [
   {
     id: 8,
     name: '最終段階・魔虚羅の調伏',
+    startEnergy: 180,
     unlockShikigami: 'mahoraga',
     bossType: 'boss_mahoraga',
     waves: [
