@@ -80,12 +80,16 @@ const killsVal = document.getElementById('killsVal');
 const btnPlayPause = document.getElementById('btnPlayPause');
 const btnStartWave = document.getElementById('btnStartWave');
 const readyPill = document.getElementById('readyPill');
+const nextWaveBar = document.getElementById('nextWaveBar');
+const nextWaveTimer = document.getElementById('nextWaveTimer');
+const btnNextWave = document.getElementById('btnNextWave');
 const btnAuto = document.getElementById('btnAuto');
 const btnCam = document.getElementById('btnCam');
 const btnGuide = document.getElementById('btnGuide');
 const btnShader = document.getElementById('btnShader');
 const btnMute = document.getElementById('btnMute');
 const btnReset = document.getElementById('btnReset');
+const btnUnlockAll = document.getElementById('btnUnlockAll');
 
 const renderPanel = document.getElementById('renderPanel');
 const btnClosePanel = document.getElementById('btnClosePanel');
@@ -111,6 +115,7 @@ const endModal = document.getElementById('endModal');
 const endTitle = document.getElementById('endTitle');
 const endDesc = document.getElementById('endDesc');
 const btnEndRestart = document.getElementById('btnEndRestart');
+const btnEndUnlockAll = document.getElementById('btnEndUnlockAll');
 
 /* --- 下部極小アイコンドック --- */
 const dock = document.getElementById('shikigamiDock');
@@ -128,7 +133,7 @@ for (const u of SHIKIGAMI_LIST) {
   `;
   btn.addEventListener('click', () => game.summon(u.id));
   dock.appendChild(btn);
-  dockBtns[u.id] = btn;
+  dockBtns[u.id] = { btn, costEl: btn.querySelector('.shiki-cost') };
 }
 
 const game = new ShadowWatchGame({
@@ -139,11 +144,13 @@ const game = new ShadowWatchGame({
   onToast: pushToast,
   onUIUpdate(snap) {
     if (snap.status === 'ready') {
-      waveBadge.textContent = `待機中 (1/${snap.waveTotal})`;
+      waveBadge.textContent = `第1段階 待機中 (全${snap.stageTotal}段階)`;
     } else if (snap.paused) {
-      waveBadge.textContent = `一時停止 (${snap.waveIndex + 1}/${snap.waveTotal})`;
+      waveBadge.textContent = `一時停止 · 第${snap.stageIndex + 1}段階 ${snap.stageWaveIndex + 1}/${snap.stageWaveTotal}波`;
+    } else if (snap.waitingForNextWave) {
+      waveBadge.textContent = `第${snap.stageIndex + 1}段階 召喚準備中 (${snap.stageWaveIndex + 1}/${snap.stageWaveTotal}波完了)`;
     } else {
-      waveBadge.textContent = `${snap.waveName} (${snap.waveIndex + 1}/${snap.waveTotal})`;
+      waveBadge.textContent = `第${snap.stageIndex + 1}段階 ${snap.stageWaveIndex + 1}/${snap.stageWaveTotal}波 · ${snap.waveName}`;
     }
 
     lifeHearts.textContent = '♥ '.repeat(snap.lives).trim() || '✕';
@@ -153,6 +160,20 @@ const game = new ShadowWatchGame({
     killsVal.textContent = String(snap.kills);
 
     readyPill.classList.toggle('hidden', snap.status !== 'ready');
+
+    // Wave間・段階間の休憩タイム＆「今すぐ次のWave」早期呪力ボーナスバー
+    const showNextBar = snap.status === 'playing' && snap.waitingForNextWave;
+    nextWaveBar.classList.toggle('hidden', !showNextBar);
+    if (showNextBar) {
+      if (snap.waitingKind === 'stage') {
+        nextWaveTimer.textContent = `🎉 第${snap.stageIndex + 1}段階 制圧！第${snap.stageIndex + 2}段階まで ${snap.interWaveTimer.toFixed(1)}s`;
+        btnNextWave.innerHTML = `⚡ 今すぐ第${snap.stageIndex + 2}段階へ (+${snap.earlyWaveBonus} 呪力) <kbd>N</kbd>`;
+      } else {
+        nextWaveTimer.textContent = `⏳ 次のWaveまで ${snap.interWaveTimer.toFixed(1)}s（召喚準備タイム）`;
+        btnNextWave.innerHTML = `⚡ 今すぐ次のWave (+${snap.earlyWaveBonus} 呪力) <kbd>N</kbd>`;
+      }
+    }
+
     const isRunning = snap.status === 'playing' && !snap.paused;
     btnPlayPause.textContent = isRunning ? '⏸' : '▶';
     btnPlayPause.classList.toggle('primary', snap.status === 'ready' || snap.paused);
@@ -180,21 +201,35 @@ const game = new ShadowWatchGame({
       mahoBanner.classList.add('hidden');
     }
 
-    // 上限なし：呪力（魔虚羅はライフ2以上）だけで召喚可否を判定
+    // 段階解放 + 呪力（魔虚羅はライフ2以上）で召喚可否とロック状態を更新
+    const unlockedSet = new Set(snap.unlockedIds || ['dog']);
     for (const u of SHIKIGAMI_LIST) {
+      const entry = dockBtns[u.id];
+      const unlocked = unlockedSet.has(u.id);
       const affordable = u.lifeCost
         ? snap.lives >= 2 && snap.mahoragaRemaining <= 0
         : snap.energy >= u.cost;
-      dockBtns[u.id].classList.toggle('disabled', !affordable);
+      entry.btn.classList.toggle('locked', !unlocked);
+      entry.btn.classList.toggle('disabled', !unlocked || !affordable);
+      entry.costEl.textContent = unlocked ? (u.lifeCost ? '♥-1' : String(u.cost)) : '🔒';
+      entry.btn.title = unlocked
+        ? `[${u.key}] ${u.name}（${u.lifeCost ? 'ライフ-1' : `呪力${u.cost}`}）— ${u.role} / 弱点: ${u.weakness}`
+        : `🔒 [${u.key}] ${u.name} — 第${u.unlockStage}段階ボス撃破で解放（図鑑から全解放も可）`;
+    }
+
+    const allUnlocked = unlockedSet.size >= SHIKIGAMI_LIST.length;
+    if (btnUnlockAll) {
+      btnUnlockAll.textContent = allUnlocked ? '✅ 全式神解放済' : '🔓 全式神解放';
+      btnUnlockAll.disabled = allUnlocked;
     }
 
     if (snap.status === 'victory' || snap.status === 'defeat') {
       endModal.classList.remove('hidden');
-      endTitle.textContent = snap.status === 'victory' ? '🏆 防衛完了！' : '💀 本殿陥落';
+      endTitle.textContent = snap.status === 'victory' ? '🏆 全8段階 調伏完了！' : '💀 本殿陥落';
       endDesc.textContent =
         snap.status === 'victory'
-          ? `全${snap.waveTotal}波の大軍を守り抜き、${snap.kills}体の呪霊を祓除しました！`
-          : `${snap.waveIndex + 1}波目で本殿を突破されました（祓除数：${snap.kills}体）。`;
+          ? `全${snap.stageTotal}段階（全${snap.waveTotal}波）の影式神を調伏し、${snap.kills}体を祓除しました！`
+          : `第${snap.stageIndex + 1}段階（${snap.stageWaveIndex + 1}/${snap.stageWaveTotal}波）で本殿を突破されました（祓除数：${snap.kills}体）。`;
     } else {
       endModal.classList.add('hidden');
     }
@@ -204,6 +239,7 @@ const game = new ShadowWatchGame({
 /* --- 上部アイコンツールバー操作 --- */
 btnPlayPause.addEventListener('click', () => game.togglePause());
 btnStartWave.addEventListener('click', () => game.startBattle());
+btnNextWave.addEventListener('click', () => game.callNextWaveEarly());
 
 btnAuto.addEventListener('click', () => {
   game.autoPlay = !game.autoPlay;
@@ -220,6 +256,8 @@ btnMute.addEventListener('click', () => {
 
 btnReset.addEventListener('click', () => game.reset());
 btnEndRestart.addEventListener('click', () => game.reset());
+btnEndUnlockAll.addEventListener('click', () => game.reset({ unlockAll: true }));
+btnUnlockAll.addEventListener('click', () => game.unlockAllShikigami());
 
 /* --- 別窓図鑑モーダル（式神＆手印 / 呪霊図鑑） --- */
 const guideMeterMap = {};
@@ -229,9 +267,10 @@ for (const u of SHIKIGAMI_LIST) {
   const g = guideById[u.id];
   const item = document.createElement('div');
   item.className = 'guide-item';
+  const unlockStr = u.unlockStage === 0 ? '初期解放' : `第${u.unlockStage}段階ボスで解放`;
   const statStr = u.lifeCost
-    ? `♥-1 / HP${u.hp} / 10s`
-    : `呪力${u.cost} / HP${u.hp} / 攻${u.damage}${u.canUseHighGround ? ' / 高台◎' : ''}`;
+    ? `♥-1 / HP${u.hp} / 10s / ${unlockStr}`
+    : `呪力${u.cost} / HP${u.hp} / 攻${u.damage}${u.canUseHighGround ? ' / 高台◎' : ''} / ${unlockStr}`;
   item.innerHTML = `
     <div class="guide-item-head">
       <span class="guide-icon">${u.icon}</span>
@@ -308,7 +347,7 @@ tabEnemies.addEventListener('click', () => {
   tabShikigami.classList.remove('active');
   enemyGrid.classList.remove('hidden');
   guideGrid.classList.add('hidden');
-  guideSub.textContent = '全7種の呪霊特性と高台・対空の相性対策を確認できます';
+  guideSub.textContent = '敵として現れる色違い影式神＆各段階の巨大ボスの特性と対策（ボス調伏で味方解放！）';
 });
 
 /* --- カメラ手印（OFF時はPiPごと完全非表示） --- */
@@ -550,6 +589,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (lower === 'r') setShaderDrawerOpen(renderPanel.classList.contains('hidden'));
   if (lower === 'h') setGuideOpen(gestureGuideModal.classList.contains('hidden'));
+  if (lower === 'n' && game.waitingForNextWave) {
+    game.callNextWaveEarly();
+  }
   if (lower === 'v') {
     camZoom = 1.0;
     camTarget.copy(DEFAULT_TARGET);

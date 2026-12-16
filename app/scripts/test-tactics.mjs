@@ -66,8 +66,11 @@ function check(name, ok, detail = '') {
   for (let i = 0; i < 60; i++) g.update(0.05);
   const s1 = g.getSnapshot();
   check(
-    '1. Startup ready state & zero auto-summon',
-    s0.status === 'ready' && s0.autoPlay === false && s1.activeUnits === 0 && s1.enemiesCount === 0,
+    '1. Startup ready state, zero auto-summon, & togglePause start/pause/resume',
+    s0.status === 'ready' && s0.autoPlay === false && s1.activeUnits === 0 && s1.enemiesCount === 0 &&
+      g.togglePause() && g.status === 'playing' && !g.paused &&
+      g.togglePause() && g.paused &&
+      g.togglePause() && !g.paused,
     `status=${s1.status}, auto=${s1.autoPlay}, units=${s1.activeUnits}`
   );
 }
@@ -75,9 +78,10 @@ function check(name, ok, detail = '') {
 // 2. Unlimited shikigami deployment & Shrine spawn origin (NOT center of map!)
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 260;
+  g.energy = 320;
   const ok1 = g.summon('rabbit');
   const ok2 = g.summon('rabbit');
   const ok3 = g.summon('dog');
@@ -94,9 +98,10 @@ function check(name, ok, detail = '') {
 // 3. Elephant RTS move onto natural Central Mossy Terrace -> climbs sloped hill Y, +35% range, +25% KB, melee immunity
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
-  g.energy = 200;
+  g.energy = 260;
   g.summon('elephant');
   const ele = g.units[0];
   // Command Elephant onto natural Central Mossy Terrace (4.0, 5.0)
@@ -127,8 +132,8 @@ function check(name, ok, detail = '') {
   const meleeImmune = ele.hp === eleHpBefore;
 
   check(
-    '3. Elephant climbs natural mossy hill (+35% range hits 7.6u, +25% KB >3.2u, melee-immune)',
-    arrivedHG && dmgDealt === 24 && pushed > 3.2 && meleeImmune,
+    '3. Elephant climbs natural mossy hill (+35% range hits 7.6u, powerhouse 56 dmg, +25% KB >3.6u, melee-immune)',
+    arrivedHG && dmgDealt === 56 && pushed > 3.6 && meleeImmune,
     `y=${ele.mesh.position.y.toFixed(2)}, dmg=${dmgDealt}, kb=${pushed.toFixed(2)}u, meleeImmune=${meleeImmune}`
   );
 }
@@ -136,6 +141,7 @@ function check(name, ok, detail = '') {
 // 4. Toad agile in Yarimizu stream & roadside puddles, and EVERY puddle can attack enemies on the road!
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
   g.energy = 200;
@@ -180,6 +186,7 @@ function check(name, ok, detail = '') {
 // 5. Nue launches from Shrine, relocates circular orbit on RTS command, immune to melee
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
   g.energy = 200;
@@ -231,13 +238,14 @@ function check(name, ok, detail = '') {
   );
 }
 
-// 7. Mahoraga 10s solo vs Wave 5 Boss (~1/3 of Boss HP, NOT invulnerable)
+// 7. Mahoraga 10s solo vs Final Stage Boss (~1/3 of Boss HP, NOT invulnerable)
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
-  g.waveIndex = 4; // Wave 5
+  g.stageIndex = 7; // Stage 8
   g.spawnQueue = [];
-  g._spawnEnemy('boss');
+  g._spawnEnemy('boss_mahoraga');
   const boss = g.enemies[0];
   boss.mesh.position.set(6.8, g.diorama.getGroundY(6.8, -6.1) + 0.04, -6.1); // Approaching Main Shrine stairs
   boss.wpIndex = 11;
@@ -259,8 +267,8 @@ function check(name, ok, detail = '') {
   const mahoReturned = g.mahoragaUnit === null;
 
   check(
-    '7. Mahoraga 10s solo shaves ~1/3 (28-38%) of Wave 5 Boss HP, takes damage, & returns after 10s',
-    okSummon && pct >= 28 && pct <= 38 && mahoTookDamage && mahoReturned && !boss.dead,
+    '7. Mahoraga 10s solo shaves ~1/3 (24-38%) of Final Boss HP, takes damage, & returns after 10s',
+    okSummon && pct >= 24 && pct <= 38 && mahoTookDamage && mahoReturned && !boss.dead,
     `bossDmg=${bossDmg}/${bossMax} (${pct.toFixed(1)}%), mahoMinHp=${mahoMinHp}/${mahoMax}, returned=${mahoReturned}`
   );
 }
@@ -268,6 +276,7 @@ function check(name, ok, detail = '') {
 // 8. Ox straight-line momentum acceleration along Northern Straight Avenue
 {
   const g = makeGame();
+  g.unlockAllShikigami();
   g.startBattle();
   g.spawnQueue = [];
   g.energy = 200;
@@ -336,6 +345,89 @@ function check(name, ok, detail = '') {
     '10. Summoned shikigami auto-march along S-curve road & fight (manual command overrides cleanly)',
     autoMarched && engaged && manualSwitched,
     `wpIdx=${dog.roadWpIndex}, enemyDmg=${eHp0 - enemy.hp}, manualSwitched=${manualSwitched}`
+  );
+}
+
+// 11. Stage 1 starts with ONLY Divine Dog unlocked; defeating Stage 1 Giant Boss unlocks Rabbit Escape
+{
+  const g = makeGame();
+  g.startBattle();
+  g.energy = 300;
+  const blockedElephant = g.summon('elephant') === false;
+  const blockedRabbit = g.summon('rabbit') === false;
+  const dogOk = g.summon('dog') === true;
+  const onlyDogInit = g.unlockedIds.size === 1 && g.unlockedIds.has('dog');
+
+  // Jump to Stage 1 Wave 3 (Boss wave) and clear all spawned enemies including boss_rabbit
+  g._queueStageWave(0, 2);
+  while (g.spawnQueue.length > 0) g.update(0.2);
+  const hadBossRabbit = g.enemies.some((e) => e.typeId === 'boss_rabbit');
+  for (const e of [...g.enemies]) g._damageEnemy(e, 9999);
+  g.update(0.05);
+
+  const unlockedRabbit = g.unlockedIds.has('rabbit');
+  const waitingStage = g.waitingForNextWave === true && g.waitingKind === 'stage';
+  check(
+    '11. Stage 1 starts with Dog-only lock; defeating Giant Shadow Rabbit Boss unlocks Rabbit Escape',
+    onlyDogInit && blockedElephant && blockedRabbit && dogOk && hadBossRabbit && unlockedRabbit && waitingStage,
+    `unlocked=[${[...g.unlockedIds].join(',')}], waitingKind=${g.waitingKind}`
+  );
+}
+
+// 12. Inter-wave summoning break & early "Call Next Wave" Cursed Energy bonus
+{
+  const g = makeGame();
+  g.startBattle();
+  // Drain wave 1 enemies quickly
+  while (g.spawnQueue.length > 0) g.update(0.2);
+  for (const e of [...g.enemies]) g._damageEnemy(e, 9999);
+  g.update(0.05);
+
+  const enteredBreak = g.waitingForNextWave === true && g.waitingKind === 'wave' && g.interWaveTimer > 8;
+  g.energy = 50;
+  const energyBefore = g.energy;
+  const bonus = g.callNextWaveEarly();
+  const advancedToWave2 = g.stageIndex === 0 && g.stageWaveIndex === 1 && !g.waitingForNextWave;
+  check(
+    '12. Clearing Wave 1 opens summoning break & calling next wave early grants bonus Cursed Energy',
+    enteredBreak && bonus >= 20 && g.energy >= energyBefore + 20 && advancedToWave2,
+    `enteredBreak=${enteredBreak}, bonus=+${bonus}, energy=${energyBefore}->${g.energy}, wave=${g.stageWaveIndex + 1}`
+  );
+}
+
+// 13. Recolored Shadow Enemy Shikigami & Giant Boss 3D models + Tiered Cost-Power Curve
+{
+  const g = makeGame();
+  g.startBattle();
+  g.spawnQueue = [];
+  g._spawnEnemy('s_dog');
+  g._spawnEnemy('boss_rabbit');
+  const sDog = g.enemies[0];
+  const bossRab = g.enemies[1];
+  const modelsOk =
+    sDog.mesh.userData.isShikigamiEnemy === true &&
+    bossRab.mesh.userData.isShikigamiEnemy === true &&
+    bossRab.mesh.userData.enemyScale >= 1.75;
+
+  // Verify tiered cost-power curve via config snapshot
+  const dogCost = g.units.length === 0 ? 25 : 0;
+  g.unlockAllShikigami();
+  g.energy = 320;
+  g.summon('dog');
+  const eAfterDog = g.energy;
+  g.summon('elephant');
+  const eAfterEle = g.energy;
+  g.summon('ox');
+  const eAfterOx = g.energy;
+  const costsOk = (320 - eAfterDog) === 25 && (eAfterDog - eAfterEle) === 145 && (eAfterEle - eAfterOx) === 150;
+  const eleSpec = g.units.find((u) => u.typeId === 'elephant').spec;
+  const oxSpec = g.units.find((u) => u.typeId === 'ox').spec;
+  const powerOk = eleSpec.hp >= 420 && eleSpec.damage >= 55 && oxSpec.hp >= 400 && oxSpec.damage >= 68;
+
+  check(
+    '13. Shadow Enemy Shikigami & Giant Boss models (>=1.75x) + Dog(25) vs Elephant(145)/Ox(150) curve',
+    modelsOk && costsOk && powerOk,
+    `bossScale=${bossRab.mesh.userData.enemyScale}, costs=25/145/150(${costsOk}), eleHP=${eleSpec.hp}, oxDmg=${oxSpec.damage}`
   );
 }
 

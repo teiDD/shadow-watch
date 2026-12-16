@@ -1206,7 +1206,8 @@ export function animateShikigami(mesh, dt, elapsed, state = {}) {
   const { attackAnim = 0, summonProgress = 1, hitFlash = 0, restraining = false, targetDist = 2.2 } = state;
 
   const ease = 1 - Math.pow(1 - Math.min(1, summonProgress), 3);
-  ud.rig.scale.set(0.65 + 0.35 * ease, Math.max(0.05, ease), 0.65 + 0.35 * ease);
+  const sc = ud.enemyScale || 1;
+  ud.rig.scale.set((0.65 + 0.35 * ease) * sc, Math.max(0.05, ease) * sc, (0.65 + 0.35 * ease) * sc);
 
   const bob = Math.sin(elapsed * 4.5 + mesh.id) * 0.04;
   ud.rig.position.y = ud.baseY + bob;
@@ -1278,10 +1279,117 @@ export function animateShikigami(mesh, dt, elapsed, state = {}) {
   applyHitFlash(ud.flashMats, hitFlash, 0xff8899);
 }
 
+// =============================================================================
+// RECOLORED SHADOW ENEMY SHIKIGAMI (色違いの敵式神 & 段階巨大ボス)
+// =============================================================================
+export function createShadowEnemyShikigamiModel(shikiId, isBoss = false, scaleOverride = null) {
+  const root = createShikigamiModel(shikiId);
+  const ud = root.userData;
+  const sc = scaleOverride ?? (isBoss ? 1.72 : 1.0);
+  ud.isShikigamiEnemy = true;
+  ud.isBossEnemy = Boolean(isBoss);
+  ud.enemyScale = sc;
+
+  // Recolor every material into unmistakable obsidian-violet + blazing crimson cursed palette
+  const bodyDark = new THREE.Color(isBoss ? 0x160a1e : 0x1e1228);
+  const bodyMid = new THREE.Color(isBoss ? 0x3b1230 : 0x351c3c);
+  const crimsonGlow = new THREE.Color(isBoss ? 0xff2e58 : 0xff3f6c);
+  const violetTint = new THREE.Color(0x6b2058);
+
+  const seen = new Map();
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    let mat = seen.get(obj.material);
+    if (!mat) {
+      mat = obj.material.clone();
+      const origEmissive = mat.emissive ? (mat.emissiveIntensity || 0) : 0;
+      if (!mat.emissive) {
+        // MeshBasicMaterial (aura/glow ring/rune) -> crimson tint
+        if (mat.color) mat.color.copy(crimsonGlow);
+      } else if (origEmissive > 0.35) {
+        // Luminous parts (eyes, antlers, Dharma wheel, halos, sacs) -> blazing crimson-magenta!
+        if (mat.color) mat.color.setHex(isBoss ? 0xff6b8b : 0xff5a82);
+        mat.emissive.copy(crimsonGlow);
+        mat.emissiveIntensity = Math.max(2.2, origEmissive * (isBoss ? 1.35 : 1.15));
+      } else {
+        // Non-luminous body parts -> preserve relative luminance contrast in dark violet/obsidian
+        const hsl = { h: 0, s: 0, l: 0 };
+        if (mat.color) mat.color.getHSL(hsl);
+        if (hsl.l > 0.55) {
+          // Bright ivory/white parts (rabbit/deer/mahoraga armor) -> sinister pale-crimson plum
+          if (mat.color) mat.color.copy(bodyMid).lerp(violetTint, 0.45);
+          mat.emissive.setHex(isBoss ? 0x550822 : 0x320718);
+          mat.emissiveIntensity = isBoss ? 0.55 : 0.32;
+        } else {
+          // Darker body fur/armor -> deep charred obsidian-violet with subtle crimson sheen
+          if (mat.color) mat.color.copy(bodyDark).lerp(bodyMid, Math.min(1, hsl.l * 1.4));
+          mat.emissive.setHex(0x220412);
+          mat.emissiveIntensity = isBoss ? 0.35 : 0.18;
+        }
+        if (typeof mat.roughness === 'number') mat.roughness = Math.min(0.75, mat.roughness || 0.7);
+      }
+      seen.set(obj.material, mat);
+    }
+    obj.material = mat;
+  });
+
+  // Crimson cursed ground footprint ring so players recognize enemy shikigami instantly
+  const ringR = isBoss ? 1.25 : 0.72;
+  const footRing = new THREE.Mesh(
+    new THREE.RingGeometry(ringR * 0.78, ringR, 24),
+    new THREE.MeshBasicMaterial({
+      color: isBoss ? 0xff2b55 : 0xff3d6b,
+      transparent: true,
+      opacity: isBoss ? 0.82 : 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  footRing.rotation.x = -Math.PI / 2;
+  footRing.position.y = 0.04;
+  root.add(footRing);
+
+  // Giant Stage Boss gets a menacing orbiting crimson-gold halo behind its shoulders
+  if (isBoss) {
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: 0xff5a7a,
+      emissive: 0xff2255,
+      emissiveIntensity: 3.1,
+      roughness: 0.25,
+      toneMapped: false,
+    });
+    const aura = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.042, 6, 28), haloMat);
+    aura.position.set(0, shikiId === 'mahoraga' ? 1.9 : 1.25, -0.25);
+    aura.rotation.x = 0.16;
+    ud.rig.add(aura);
+    ud.parts.aura = aura;
+  }
+
+  // Re-collect flash materials from the cloned enemy materials
+  ud.flashMats = collectFlashMats(ud.rig);
+  ud.rig.scale.setScalar(sc);
+  return root;
+}
+
 export function animateEnemy(mesh, dt, elapsed, state = {}) {
   const ud = mesh.userData;
   if (!ud || !ud.rig) return;
   const { attackAnim = 0, hitFlash = 0, moveSpeed = 1 } = state;
+
+  if (ud.isShikigamiEnemy) {
+    animateShikigami(mesh, dt, elapsed, {
+      attackAnim,
+      summonProgress: 1,
+      hitFlash,
+      restraining: false,
+      targetDist: 2.0,
+    });
+    if (ud.parts.aura) {
+      ud.parts.aura.rotation.z = elapsed * 1.6;
+    }
+    applyHitFlash(ud.flashMats, hitFlash, 0xffffff);
+    return;
+  }
 
   const walkFreq = ud.typeId === 'fast' ? 15 : ud.typeId === 'boss' ? 5.5 : 8.5;
   const stride = Math.sin(elapsed * walkFreq + mesh.id) * moveSpeed;

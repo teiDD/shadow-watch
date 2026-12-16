@@ -40,10 +40,15 @@
 
   <div id="selectBox" class="select-box hidden"></div>
 
-  <!-- Center-Top: Ready Start Pill & Mahoraga Active Timer -->
+  <!-- Center-Top: Ready Start Pill, Next-Wave Early Bonus Bar & Mahoraga Active Timer -->
   <div id="readyPill" class="ready-pill">
     <button id="btnStartWave" class="start-btn" type="button">▶ 開戦 <kbd>Space</kbd></button>
-    <span class="ready-hint">1〜9で本殿召喚 · 選択→高台/水辺/参道へ移動 · WASD/右ドラッグで視点移動</span>
+    <span class="ready-hint">第1段階は玉犬のみ解放 · 段階ボス調伏で新式神解放 · 出撃後は道沿い自動行軍（クリックで個別配置も可）</span>
+  </div>
+
+  <div id="nextWaveBar" class="next-wave-bar hidden">
+    <span id="nextWaveTimer" class="next-wave-timer">⏳ 次のWaveまで 10.0s（召喚準備タイム）</span>
+    <button id="btnNextWave" class="next-wave-btn" type="button">⚡ 今すぐ次のWave (+28 呪力) <kbd>N</kbd></button>
   </div>
 
   <div id="mahoragaBanner" class="mahoraga-banner hidden">
@@ -101,7 +106,8 @@
       <div class="guide-head">
         <div class="guide-tabs">
           <button id="tabShikigami" class="tab-btn active" type="button">🖐 式神＆手印図鑑 (9)</button>
-          <button id="tabEnemies" class="tab-btn" type="button">👹 呪霊図鑑 (7)</button>
+          <button id="tabEnemies" class="tab-btn" type="button">🐺 影式神・敵図鑑 (9)</button>
+          <button id="btnUnlockAll" class="unlock-all-btn" type="button" title="全9式神を今すぐ解放して自由に編成">🔓 全式神解放</button>
         </div>
         <button id="btnCloseGuide" class="mini-close" type="button" title="閉じる (H / Esc)">✕</button>
       </div>
@@ -116,7 +122,10 @@
     <div class="end-card">
       <h2 id="endTitle">防衛完了</h2>
       <p id="endDesc"></p>
-      <button id="btnEndRestart" class="start-btn" type="button">もう一度戦う</button>
+      <div class="end-actions">
+        <button id="btnEndRestart" class="start-btn" type="button">もう一度戦う（第1段階から）</button>
+        <button id="btnEndUnlockAll" class="unlock-all-btn" type="button">🔓 全9式神解放で遊ぶ</button>
+      </div>
     </div>
   </div>
 

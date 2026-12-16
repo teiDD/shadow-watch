@@ -10,14 +10,19 @@ import {
   START_ENERGY,
   ENERGY_REGEN,
   START_LIVES,
+  INTER_WAVE_DURATION,
+  INTER_STAGE_DURATION,
   HIGH_GROUND_RANGE_MULT,
   HIGH_GROUND_KB_MULT,
+  SHIKIGAMI_LIST,
   SHIKIGAMI_MAP,
   ENEMY_TYPES,
+  STAGES,
   WAVES,
 } from './config.js';
 import {
   createShikigamiModel,
+  createShadowEnemyShikigamiModel,
   createEnemyModel,
   animateShikigami,
   animateEnemy,
@@ -79,7 +84,8 @@ export class ShadowWatchGame {
     this.reset();
   }
 
-  reset() {
+  reset(options = {}) {
+    const { unlockAll = false } = options;
     for (const u of this.units) {
       if (u.orbitRing) this.vfx.removeOrbitRing(u.orbitRing);
       this.scene.remove(u.mesh);
@@ -97,18 +103,39 @@ export class ShadowWatchGame {
     this.status = 'ready';
     this.paused = false;
 
-    // 初期集結点は中央関所鳥居（式神は北東の本殿前から召喚され、起伏ある丘・渓流・水たまりへ移動指示）
+    // 段階解放制：初期状態は「玉犬・渾」のみ使用可能（各段階ボス調伏で新式神解放！）
+    this.unlockedIds = unlockAll
+      ? new Set(SHIKIGAMI_LIST.map((u) => u.id))
+      : new Set(['dog']);
+    this.lastUnlockedId = null;
+
+    // 初期集結点は中央関所鳥居
     this.rallyPoint.set(4.4, this.diorama.getGroundY(4.4, -2.0), -2.0);
     this.rallyLabel = this.diorama.describeZone(4.4, -2.0);
     this.diorama.setRallyPoint(this.rallyPoint);
 
+    this.stageIndex = 0;
+    this.stageWaveIndex = 0;
     this.waveIndex = 0;
-    this.waveDelay = 2.4;
+    this.waitingForNextWave = false;
+    this.waitingKind = null; // 'wave' | 'stage'
+    this.interWaveTimer = 0;
+    this.interWaveMax = INTER_WAVE_DURATION;
     this.spawnTimer = 0;
     this.mahoragaUnit = null;
     this.cw.setMood('normal');
 
-    this.onToast('影守 待機中 — 本殿から式神を召喚し、自然の丘・渓流・水たまりへ移動指示！');
+    this.onToast(
+      unlockAll
+        ? '🔓 全9式神解放モード — 開戦して自由に式神を編成しよう！'
+        : '⛩️ 第一段階（玉犬のみ解放）— 段階ボスを調伏して新たな式神を解放しよう！'
+    );
+    this._emitUI();
+  }
+
+  unlockAllShikigami() {
+    for (const u of SHIKIGAMI_LIST) this.unlockedIds.add(u.id);
+    this.onToast('🔓 全9式神を解放しました！（自由編成モード）');
     this._emitUI();
   }
 
@@ -116,34 +143,92 @@ export class ShadowWatchGame {
     if (this.status !== 'ready') return false;
     this.status = 'playing';
     this.paused = false;
-    this._queueWave(0);
+    this.waitingForNextWave = false;
+    this.waitingKind = null;
+    this._queueStageWave(this.stageIndex, this.stageWaveIndex);
     this._emitUI();
     return true;
   }
 
   togglePause() {
     if (this.status === 'ready') {
-      this.startBattle();
-      return;
+      return this.startBattle();
     }
-    if (this.status !== 'playing') return;
+    if (this.status !== 'playing') return false;
     this.paused = !this.paused;
-    this.onToast(this.paused ? '⏸ 一時停止' : '▶ 戦闘再開');
+    this.onToast(this.paused ? '⏸ 一時停止' : '▶ 再開');
     this._emitUI();
+    return true;
   }
 
-  _queueWave(idx) {
-    const wave = WAVES[idx];
-    if (!wave) return;
+  getEarlyWaveBonus() {
+    if (!this.waitingForNextWave || this.status !== 'playing') return 0;
+    const ratio = Math.max(0, Math.min(1, this.interWaveTimer / Math.max(1, this.interWaveMax)));
+    const base = this.waitingKind === 'stage' ? 12 : 10;
+    const span = this.waitingKind === 'stage' ? 23 : 20;
+    return Math.round(base + ratio * span);
+  }
+
+  callNextWaveEarly() {
+    if (this.status !== 'playing' || !this.waitingForNextWave) return 0;
+    const bonus = this.getEarlyWaveBonus();
+    this.energy = Math.min(MAX_ENERGY, this.energy + bonus);
+    this.sound.playKill();
+    this.waitingForNextWave = false;
+    this.waitingKind = null;
+    this.interWaveTimer = 0;
+    this._advanceToQueuedWave();
+    this.onToast(`⚡ 早期開戦ボーナス +${bonus} 呪力！`);
+    this._emitUI();
+    return bonus;
+  }
+
+  _advanceToQueuedWave() {
+    const curStage = STAGES[this.stageIndex];
+    if (!curStage) return;
+    if (this.stageWaveIndex + 1 < curStage.waves.length) {
+      this.stageWaveIndex += 1;
+      this._queueStageWave(this.stageIndex, this.stageWaveIndex);
+    } else if (this.stageIndex + 1 < STAGES.length) {
+      this.stageIndex += 1;
+      this.stageWaveIndex = 0;
+      this._queueStageWave(this.stageIndex, 0);
+    }
+  }
+
+  _queueStageWave(stageIdx, swIdx) {
+    const stage = STAGES[stageIdx];
+    const wave = stage?.waves?.[swIdx];
+    if (!stage || !wave) return;
+    this.stageIndex = stageIdx;
+    this.stageWaveIndex = swIdx;
+    // Sync flat waveIndex for compatibility
+    let flatIdx = 0;
+    for (let s = 0; s < stageIdx; s++) flatIdx += STAGES[s].waves.length;
+    this.waveIndex = flatIdx + swIdx;
+
     this.spawnQueue = [];
     for (const grp of wave.spawns) {
       for (let i = 0; i < grp.count; i++) {
         this.spawnQueue.push({ type: grp.type, delay: grp.interval });
       }
     }
-    this.spawnTimer = 0.85;
-    this.onToast(`【${wave.name}】呪霊の大群が西崖の洞窟から侵攻開始！`);
+    this.spawnTimer = 0.9;
+    const isBossWave = swIdx === stage.waves.length - 1;
+    this.onToast(
+      isBossWave
+        ? `🔥【${stage.name}・最終Wave】${wave.name} 出現！撃破で新式神を調伏！`
+        : `【第${stage.id}段階 Wave ${swIdx + 1}/${stage.waves.length}】${wave.name} が侵攻開始！`
+    );
     this._refreshMood();
+  }
+
+  _queueWave(idx) {
+    const flat = WAVES[idx];
+    if (!flat) return;
+    this.stageIndex = Math.max(0, (flat.stageId || 1) - 1);
+    this.stageWaveIndex = flat.stageWaveIndex || 0;
+    this._queueStageWave(this.stageIndex, this.stageWaveIndex);
   }
 
   _refreshMood() {
@@ -151,10 +236,9 @@ export class ShadowWatchGame {
       this.cw.setMood('mahoraga');
       return;
     }
-    const wave = WAVES[this.waveIndex];
     const hasBoss =
-      this.enemies.some((e) => !e.dead && e.typeId === 'boss') ||
-      (wave && wave.spawns.some((s) => s.type === 'boss') && this.spawnQueue.some((s) => s.type === 'boss'));
+      this.enemies.some((e) => !e.dead && e.spec.isBoss) ||
+      this.spawnQueue.some((s) => ENEMY_TYPES[s.type]?.isBoss);
     this.cw.setMood(hasBoss ? 'boss' : 'normal');
   }
 
@@ -399,12 +483,21 @@ export class ShadowWatchGame {
   }
 
   summon(typeId, fromPlayer = true) {
+    const spec = SHIKIGAMI_MAP[typeId];
+    if (!spec) return false;
+
+    // 段階解放チェック（未解放式神は召喚不可）
+    if (!this.unlockedIds.has(typeId)) {
+      if (fromPlayer) {
+        this.onToast(`🔒 ${spec.icon} ${spec.name}は未解放（第${spec.unlockStage}段階ボス撃破で解放）`);
+      }
+      return false;
+    }
+
     if (this.status === 'ready') {
       this.startBattle();
     }
     if (this.status !== 'playing') return false;
-    const spec = SHIKIGAMI_MAP[typeId];
-    if (!spec) return false;
 
     if (fromPlayer && this.paused) {
       this.paused = false;
@@ -572,20 +665,35 @@ export class ShadowWatchGame {
   _spawnEnemy(typeId) {
     const base = ENEMY_TYPES[typeId];
     if (!base) return;
-    const scaleHp = 1 + this.waveIndex * 0.08;
-    const scaleDmg = 1 + this.waveIndex * 0.04;
-    const mesh = createEnemyModel(typeId);
+    // Stage-based mild scaling (keeps each stage's hand-tuned HP crisp while scaling gently in late waves)
+    const scaleHp = base.shikiModel ? 1 + this.stageIndex * 0.04 : 1 + this.waveIndex * 0.08;
+    const scaleDmg = base.shikiModel ? 1 + this.stageIndex * 0.025 : 1 + this.waveIndex * 0.04;
+    const mesh = base.shikiModel
+      ? createShadowEnemyShikigamiModel(base.shikiModel, Boolean(base.isBoss), base.bossScale || null)
+      : createEnemyModel(typeId);
     const start = this.diorama.pathWaypoints[0].clone();
-    if (typeId === 'swarm') {
-      start.z += (Math.random() - 0.5) * 1.4;
+    if (typeId === 'swarm' || typeId === 's_rabbit') {
+      start.z += (Math.random() - 0.5) * 1.25;
     } else {
       start.z += (Math.random() - 0.5) * 0.6;
     }
     mesh.position.copy(start);
 
-    const barW = typeId === 'boss' ? 1.65 : typeId === 'armored' ? 1.1 : typeId === 'swarm' ? 0.58 : 0.88;
-    const barY = typeId === 'boss' ? 2.65 : typeId === 'armored' ? 2.0 : typeId === 'swarm' ? 1.05 : 1.6;
-    const barColor = typeId === 'shaman' ? 0x58f09c : typeId === 'armored' ? 0xc0a0ff : 0xff5277;
+    const barW = base.isBoss ? 1.85 : base.flatArmor ? 1.15 : typeId === 'swarm' ? 0.58 : 0.92;
+    const barY = base.isBoss
+      ? (base.shikiModel === 'mahoraga' ? 4.4 : 2.95)
+      : base.shikiModel === 'nue'
+        ? 2.45
+        : base.flatArmor
+          ? 2.1
+          : 1.7;
+    const barColor = base.isBoss
+      ? 0xff2b55
+      : base.healAmount
+        ? 0xff70b8
+        : base.flatArmor
+          ? 0xc080ff
+          : 0xff5277;
     const hpBar = createHpBar(barW, barY, barColor);
     mesh.add(hpBar.group);
     this.scene.add(mesh);
@@ -699,36 +807,34 @@ export class ShadowWatchGame {
     // 単一路線沿いに合わせた自動部隊構築（路線沿いの前衛・水たまり・見晴らしの丘に無駄なく配置）
     let pick = null;
     let dest = null;
-    if ((counts.rabbit || 0) < 1 && this.energy >= SHIKIGAMI_MAP.rabbit.cost) {
+    const can = (id) => this.unlockedIds.has(id) && this.energy >= SHIKIGAMI_MAP[id].cost;
+    if ((counts.rabbit || 0) < 1 && can('rabbit')) {
       pick = 'rabbit';
-      dest = { x: 4.4, z: -2.0 }; // 路線沿い：中央関所鳥居で足止め
-    } else if ((counts.toad || 0) === 0 && this.energy >= SHIKIGAMI_MAP.toad.cost) {
+      dest = { x: 4.4, z: -2.0 };
+    } else if ((counts.toad || 0) === 0 && can('toad')) {
       pick = 'toad';
-      dest = { x: 1.6, z: -1.4 }; // 路線脇：参道脇の雨溜まり（本殿から近く、参道の敵を即拘束！）
-    } else if ((counts.elephant || 0) === 0 && this.energy >= SHIKIGAMI_MAP.elephant.cost) {
+      dest = { x: 1.6, z: -1.4 };
+    } else if ((counts.elephant || 0) === 0 && can('elephant')) {
       pick = 'elephant';
-      dest = { x: 4.0, z: 5.0 }; // 路線カーブ内側：中央の苔むす段丘（高所から路線全体へ水流撃退！）
-    } else if ((counts.dog || 0) < 2 && this.energy >= SHIKIGAMI_MAP.dog.cost) {
+      dest = { x: 4.0, z: 5.0 };
+    } else if ((counts.dog || 0) < 3 && can('dog')) {
       pick = 'dog';
-      dest = { x: 9.6, z: 0.4 }; // 路線沿い：東の坂道で遊撃
-    } else if ((counts.ox || 0) === 0 && this.energy >= SHIKIGAMI_MAP.ox.cost) {
+      dest = { x: 9.6, z: 0.4 };
+    } else if ((counts.ox || 0) === 0 && can('ox')) {
       pick = 'ox';
-      dest = { x: 5.8, z: 12.4 }; // 路線沿い：南の直線参道で加速突進
-    } else if ((counts.serpent || 0) === 0 && this.energy >= SHIKIGAMI_MAP.serpent.cost) {
+      dest = { x: 5.8, z: 12.4 };
+    } else if ((counts.serpent || 0) === 0 && can('serpent')) {
       pick = 'serpent';
-      dest = { x: 11.6, z: 11.4 }; // 路線沿い：東鳥居カーブで強敵狙撃
-    } else if ((counts.deer || 0) === 0 && this.energy >= SHIKIGAMI_MAP.deer.cost) {
+      dest = { x: 11.6, z: 11.4 };
+    } else if ((counts.deer || 0) === 0 && can('deer')) {
       pick = 'deer';
-      dest = { x: 5.4, z: -1.2 }; // 路線沿い後方から前衛回復
-    } else if ((counts.toad || 0) < 2 && this.energy >= SHIKIGAMI_MAP.toad.cost) {
-      pick = 'toad';
-      dest = { x: 8.6, z: 8.2 }; // 路線脇：東の蓮水たまり
-    } else if ((counts.rabbit || 0) < 2 && this.energy >= SHIKIGAMI_MAP.rabbit.cost) {
-      pick = 'rabbit';
-      dest = { x: 12.4, z: 5.4 }; // 路線沿い：竹林の坂で増援足止め
-    } else if ((counts.elephant || 0) < 2 && this.energy >= SHIKIGAMI_MAP.elephant.cost) {
-      pick = 'elephant';
-      dest = { x: -2.2, z: -6.2 }; // 路線終盤を見下ろす北西の岩見の丘
+      dest = { x: 5.4, z: -1.2 };
+    } else if ((counts.nue || 0) === 0 && can('nue')) {
+      pick = 'nue';
+      dest = { x: 4.4, z: 4.0 };
+    } else if (can('dog')) {
+      pick = 'dog';
+      dest = { x: 4.4, z: -2.0 };
     }
 
     if (pick && dest) {
@@ -821,11 +927,11 @@ export class ShadowWatchGame {
       const eliteScore = (e) => {
         const dist = Math.hypot(unit.mesh.position.x - e.mesh.position.x, unit.mesh.position.z - e.mesh.position.z);
         let bonus = 0;
-        if (e.typeId === 'shaman') bonus = -9.5;
-        else if (e.typeId === 'boss') bonus = -8.0;
-        else if (e.typeId === 'armored') bonus = -6.0;
-        else if (e.typeId === 'ranged') bonus = -3.8;
-        else if (e.typeId === 'swarm') bonus = 5.0;
+        if (e.spec.healAmount) bonus = -9.5;
+        else if (e.spec.isBoss) bonus = -8.5;
+        else if (e.spec.flatArmor) bonus = -6.0;
+        else if (e.spec.isRanged) bonus = -3.8;
+        else if (e.typeId === 'swarm' || e.typeId === 's_rabbit') bonus = 4.5;
         return dist + bonus - e.wpIndex * 0.9;
       };
       return candidates.slice().sort((a, b) => eliteScore(a) - eliteScore(b))[0];
@@ -850,25 +956,57 @@ export class ShadowWatchGame {
     this.energy = Math.min(MAX_ENERGY, this.energy + ENERGY_REGEN * dt);
     this._updateAutoCommander(dt);
 
-    // 敵スポーン管理
-    if (this.spawnQueue.length > 0) {
+    // 敵スポーン管理 ＋ Wave間インターバル（式神召喚準備タイム＆早期呼び出しボーナス）
+    if (this.waitingForNextWave) {
+      this.interWaveTimer -= dt;
+      if (this.interWaveTimer <= 0) {
+        this.waitingForNextWave = false;
+        this.waitingKind = null;
+        this.interWaveTimer = 0;
+        this._advanceToQueuedWave();
+      }
+    } else if (this.spawnQueue.length > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
         const next = this.spawnQueue.shift();
         this._spawnEnemy(next.type);
         this.spawnTimer = next.delay;
       }
-    } else if (this.enemies.length === 0) {
-      this.waveDelay -= dt;
-      if (this.waveDelay <= 0) {
-        if (this.waveIndex + 1 < WAVES.length) {
-          this.waveIndex += 1;
-          this.waveDelay = 2.6;
-          this._queueWave(this.waveIndex);
+    } else if (this.enemies.every((e) => e.dead)) {
+      const curStage = STAGES[this.stageIndex];
+      const isLastWaveOfStage = curStage && this.stageWaveIndex + 1 >= curStage.waves.length;
+
+      if (!isLastWaveOfStage) {
+        // 段階内の次Waveへ：式神を召喚する余裕を残すため11秒の休憩タイムに入る
+        this.waitingForNextWave = true;
+        this.waitingKind = 'wave';
+        this.interWaveMax = INTER_WAVE_DURATION;
+        this.interWaveTimer = INTER_WAVE_DURATION;
+        this.onToast(`⏳ Wave ${this.stageWaveIndex + 1} 撃退！次のWaveまで準備タイム（今すぐ呼ぶと呪力ボーナス！）`);
+      } else {
+        // 段階ボス撃破 → 新式神を調伏・解放！
+        const unlockId = curStage?.unlockShikigami;
+        if (unlockId && !this.unlockedIds.has(unlockId)) {
+          this.unlockedIds.add(unlockId);
+          this.lastUnlockedId = unlockId;
+          const uSpec = SHIKIGAMI_MAP[unlockId];
+          this.sound.playSummon(unlockId === 'mahoraga');
+          this.onToast(`✨ 調伏完了！新たな式神「${uSpec?.icon ?? ''} ${uSpec?.name ?? unlockId}」が解放された！`);
+        }
+
+        if (this.stageIndex + 1 < STAGES.length) {
+          // 次段階への準備タイム（呪力+35＆ライフ1回復）
+          this.energy = Math.min(MAX_ENERGY, this.energy + 35);
+          if (this.lives < START_LIVES) this.lives += 1;
+          this.waitingForNextWave = true;
+          this.waitingKind = 'stage';
+          this.interWaveMax = INTER_STAGE_DURATION;
+          this.interWaveTimer = INTER_STAGE_DURATION;
+          this.cw.setMood('normal');
         } else {
           this.status = 'victory';
           this.cw.setMood('normal');
-          this.onToast('🏆 全十ノ波の大軍を防衛完了！浮遊霊山を守り抜いた！');
+          this.onToast('🏆 全八段階の調伏を完全制覇！十種影法術を極めた！');
         }
       }
     }
@@ -902,8 +1040,8 @@ export class ShadowWatchGame {
           const priorityTarget = aliveEnemies
             .slice()
             .sort((a, b) => {
-              const pa = (a.typeId === 'boss' ? -18 : a.typeId === 'armored' ? -7 : 0) - a.wpIndex * 1.4;
-              const pb = (b.typeId === 'boss' ? -18 : b.typeId === 'armored' ? -7 : 0) - b.wpIndex * 1.4;
+              const pa = (a.spec.isBoss ? -18 : a.spec.flatArmor ? -7 : 0) - a.wpIndex * 1.4;
+              const pb = (b.spec.isBoss ? -18 : b.spec.flatArmor ? -7 : 0) - b.wpIndex * 1.4;
               return pa - pb;
             })[0];
           if (priorityTarget) {
@@ -1158,7 +1296,7 @@ export class ShadowWatchGame {
       e.bindTimer = Math.max(0, e.bindTimer - dt);
       e.slowTimer = Math.max(0, e.slowTimer - dt);
 
-      if (e.typeId === 'shaman') {
+      if (e.spec.healAmount) {
         e.healCooldown -= dt;
         if (e.healCooldown <= 0) {
           const healTargets = aliveEnemies.filter(
@@ -1216,16 +1354,17 @@ export class ShadowWatchGame {
         if (e.cooldown <= 0) {
           e.cooldown = e.spec.attackCooldown;
           e.attackAnim = 1.0;
-          if (e.typeId === 'ranged' || e.typeId === 'shaman') {
+          if (e.spec.isRanged && !e.spec.aoeRadius) {
             this.vfx.spawnCurseBolt(e.mesh.position, targetUnit.mesh.position);
             this._damageUnit(targetUnit, e.spec.damage);
-          } else if (e.typeId === 'boss') {
-            this.vfx.addShake(0.18);
+          } else if (e.spec.aoeRadius) {
+            if (e.spec.isBoss) this.vfx.addShake(0.16);
+            if (e.spec.isRanged) this.vfx.spawnCurseBolt(e.mesh.position, targetUnit.mesh.position);
             for (const u of this.units) {
               if (
                 !u.dead &&
                 !u.spec.invulnerable &&
-                Math.hypot(u.mesh.position.x - e.mesh.position.x, u.mesh.position.z - e.mesh.position.z) <=
+                Math.hypot(u.mesh.position.x - targetUnit.mesh.position.x, u.mesh.position.z - targetUnit.mesh.position.z) <=
                   e.spec.aoeRadius
               ) {
                 this._damageUnit(u, e.spec.damage);
@@ -1235,7 +1374,7 @@ export class ShadowWatchGame {
             this._damageUnit(targetUnit, e.spec.damage);
           }
         }
-        if (e.typeId === 'melee' || e.typeId === 'armored' || e.typeId === 'swarm' || e.typeId === 'boss') {
+        if (!e.spec.isRanged || e.spec.isBoss) {
           moveMult = 0.0;
         }
       }
@@ -1356,12 +1495,25 @@ export class ShadowWatchGame {
       selectedSummary = `選択中: ${selected.length}体の式神 — 地面クリックで一斉移動`;
     }
 
+    const curStage = STAGES[this.stageIndex] || STAGES[0];
+    const curWave = curStage?.waves?.[this.stageWaveIndex];
     return {
       status: this.status,
       paused: this.paused,
+      stageIndex: this.stageIndex,
+      stageTotal: STAGES.length,
+      stageName: curStage?.name || '最終段階',
+      stageWaveIndex: this.stageWaveIndex,
+      stageWaveTotal: curStage?.waves?.length || 3,
       waveIndex: this.waveIndex,
       waveTotal: WAVES.length,
-      waveName: WAVES[this.waveIndex]?.name || '最終波',
+      waveName: curWave?.name || '最終波',
+      waitingForNextWave: this.waitingForNextWave,
+      waitingKind: this.waitingKind,
+      interWaveTimer: Math.max(0, this.interWaveTimer),
+      earlyWaveBonus: this.getEarlyWaveBonus(),
+      unlockedIds: [...this.unlockedIds],
+      lastUnlockedId: this.lastUnlockedId,
       lives: this.lives,
       energy: this.energy,
       maxEnergy: MAX_ENERGY,
