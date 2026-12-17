@@ -24,7 +24,7 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>影守 — 十種影法術・手印道場</title>
+<title>Shadow Watch — 十種影法術・手印道場</title>
 <style>
   :root {
     color-scheme: dark;

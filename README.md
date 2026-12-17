@@ -1,11 +1,11 @@
-# 影守 SHADOW WATCH
+# Shadow Watch
 
 **Webカメラの手印認識 × 3Dジオラマ防衛ゲーム**（Three.js + MediaPipe）
 
 - ⛩️ **今すぐ遊ぶ**：https://teidd.github.io/shadow-watch/
 - 🖐 **手印の練習道場**：https://teidd.github.io/shadow-watch/gesture-lab.html
 
-![影守 SHADOW WATCH](./assets/preview-game.png)
+![Shadow Watch](./assets/preview-game.png)
 
 ![QRコード](./assets/qr-codes.png)
 

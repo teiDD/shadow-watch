@@ -24,7 +24,7 @@ const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8" />
-<title>Nano Banana 3Dモデル調整用 リファレンス撮影シート (影守)</title>
+<title>Nano Banana 3Dモデル調整用 リファレンス撮影シート (Shadow Watch)</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: #0d1220; color: #eef3ff; font-family: system-ui, sans-serif; padding: 20px; }
