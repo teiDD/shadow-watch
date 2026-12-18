@@ -7,8 +7,6 @@
 
 ![Shadow Watch](./assets/preview-game.png)
 
-![QRコード](./assets/qr-codes.png)
-
 ## 遊び方（3ステップ）
 
 1. **神社をクリックして召喚**（カメラ手印 `📷 手印カメラ` または `1〜8` キー）
